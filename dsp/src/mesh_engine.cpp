@@ -1,6 +1,7 @@
 #include "mesh_dsp/mesh_engine.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 #include "mesh_dsp/ftz.h"
@@ -9,40 +10,238 @@
 namespace mesh_dsp {
 namespace {
 constexpr int kMaxChannels = 2;
+constexpr double kPi = 3.14159265358979323846;
+
+float raisedCosine(double progress) noexcept {
+    const double clamped = std::clamp(progress, 0.0, 1.0);
+    return static_cast<float>(0.5 - (0.5 * std::cos(kPi * clamped)));
+}
+} // namespace
+
+int MeshEngine::configIndex(OversamplingFactor factor, PhaseMode phase) noexcept {
+    int factorIndex = 0;
+    switch (factor) {
+    case OversamplingFactor::Off:
+        factorIndex = 0;
+        break;
+    case OversamplingFactor::X2:
+        factorIndex = 1;
+        break;
+    case OversamplingFactor::X4:
+        factorIndex = 2;
+        break;
+    case OversamplingFactor::X8:
+        factorIndex = 3;
+        break;
+    }
+    return (factorIndex * 2) + ((phase == PhaseMode::LinearPhase) ? 1 : 0);
+}
+
+int MeshEngine::factorForConfig(int config) noexcept {
+    return 1 << (config / 2);
+}
+
+void MeshEngine::prepareCell() noexcept {
+    if (gainCell_ == nullptr) {
+        return;
+    }
+    const int factor = factorForConfig(activeConfig_);
+    gainCell_->prepare(sampleRate_ * static_cast<double>(factor), maxBlockSize_ * factor);
+    gainCell_->setParams(params_);
+    gainCell_->reset();
 }
 
 void MeshEngine::prepare(double sampleRate, int maxBlockSize) {
     sampleRate_ = (sampleRate > 0.0) ? sampleRate : 48000.0;
     maxBlockSize_ = std::max(maxBlockSize, 0);
-    monoScratch_.assign(static_cast<std::size_t>(maxBlockSize_), 0.0f);
+    const int blockCapacity = std::max(maxBlockSize_, 1);
+    const int maxOsBlock = blockCapacity * 8;
+
+    for (int ch = 0; ch < kMaxChannels; ++ch) {
+        dryOs_[ch].assign(static_cast<std::size_t>(maxOsBlock), 0.0f);
+        bypassOut_[ch].assign(static_cast<std::size_t>(blockCapacity), 0.0f);
+        bypassDelay_[ch].assign(static_cast<std::size_t>(kBypassCapacity), 0.0f);
+    }
+    monoInScratch_.assign(static_cast<std::size_t>(blockCapacity), 0.0f);
+    monoOutScratch_.assign(static_cast<std::size_t>(blockCapacity), 0.0f);
+
+    // Build every factor/phase combination up front. process() only reads from
+    // these tables, so switching configurations never allocates on the audio
+    // thread.
+    for (int factorIndex = 0; factorIndex < 4; ++factorIndex) {
+        const auto factor = static_cast<OversamplingFactor>(1 << factorIndex);
+        for (int phaseIndex = 0; phaseIndex < 2; ++phaseIndex) {
+            const auto phase = (phaseIndex == 0) ? PhaseMode::MinimumPhase : PhaseMode::LinearPhase;
+            oversamplers_[(factorIndex * 2) + phaseIndex].prepare(sampleRate_, blockCapacity,
+                                                                  factor, phase);
+        }
+    }
+
+    activeConfig_ = configIndex(params_.config.liveOversampling, params_.config.phaseMode);
+    latency_ = oversamplers_[activeConfig_].latencySamples();
+    bypassWrite_ = 0;
+    crossfadeRemaining_ = 0;
+    crossfadeLength_ = 0;
+    lastOutput_[0] = 0.0f;
+    lastOutput_[1] = 0.0f;
+    hasProcessed_ = false;
     prepared_ = true;
 
-    if (gainCell_ != nullptr) {
-        gainCell_->prepare(sampleRate_, maxBlockSize_);
-        gainCell_->setParams(params_);
-        gainCell_->reset();
-    }
+    prepareCell();
 }
 
 void MeshEngine::reset() noexcept {
     if (gainCell_ != nullptr) {
         gainCell_->reset();
     }
+    for (Oversampler& oversampler : oversamplers_) {
+        oversampler.reset();
+    }
+    for (int ch = 0; ch < kMaxChannels; ++ch) {
+        std::fill(bypassOut_[ch].begin(), bypassOut_[ch].end(), 0.0f);
+        std::fill(bypassDelay_[ch].begin(), bypassDelay_[ch].end(), 0.0f);
+    }
+    bypassWrite_ = 0;
+    crossfadeRemaining_ = 0;
+    crossfadeLength_ = 0;
+    lastOutput_[0] = 0.0f;
+    lastOutput_[1] = 0.0f;
+    hasProcessed_ = false;
 }
 
 void MeshEngine::setGainCell(IGainCell* gainCell) noexcept {
     gainCell_ = gainCell;
     if ((gainCell_ != nullptr) && prepared_) {
-        gainCell_->prepare(sampleRate_, maxBlockSize_);
-        gainCell_->setParams(params_);
-        gainCell_->reset();
+        prepareCell();
     }
 }
 
 void MeshEngine::setParams(const EngineParams& params) noexcept {
+    const int newConfig = configIndex(params.config.liveOversampling, params.config.phaseMode);
     params_ = params;
-    if (gainCell_ != nullptr) {
+
+    if (prepared_ && (newConfig != activeConfig_)) {
+        activeConfig_ = newConfig;
+        latency_ = oversamplers_[activeConfig_].latencySamples();
+        oversamplers_[activeConfig_].reset();
+        prepareCell();
+        if (hasProcessed_) {
+            crossfadeLength_ =
+                std::max(1, static_cast<int>(std::lround(kCrossfadeSeconds * sampleRate_)));
+            crossfadeRemaining_ = crossfadeLength_;
+        }
+    } else if (gainCell_ != nullptr) {
         gainCell_->setParams(params_);
+    }
+}
+
+void MeshEngine::advanceBypass(const float* const* channels, int activeChannels, int offset,
+                               int numSamples) noexcept {
+    const int readIndexOffset = kBypassCapacity - latency_;
+    for (int i = 0; i < numSamples; ++i) {
+        const int readIndex = (bypassWrite_ + readIndexOffset) & (kBypassCapacity - 1);
+        for (int ch = 0; ch < activeChannels; ++ch) {
+            const float input = channels[ch][offset + i];
+            bypassOut_[ch][static_cast<std::size_t>(i)] =
+                (latency_ == 0) ? input : bypassDelay_[ch][static_cast<std::size_t>(readIndex)];
+            bypassDelay_[ch][static_cast<std::size_t>(bypassWrite_)] = input;
+        }
+        bypassWrite_ = (bypassWrite_ + 1) & (kBypassCapacity - 1);
+    }
+}
+
+void MeshEngine::processWet(float* const* channels, int activeChannels, int offset,
+                            int numSamples) noexcept {
+    float* audio[kMaxChannels] = {channels[0] + offset, nullptr};
+    if (activeChannels >= 2) {
+        audio[1] = channels[1] + offset;
+    } else {
+        // Mono is presented to the stereo-pair cell as dual-mono.
+        std::memcpy(monoInScratch_.data(), channels[0] + offset,
+                    sizeof(float) * static_cast<std::size_t>(numSamples));
+        audio[1] = monoInScratch_.data();
+    }
+
+    const float* inputPointers[kMaxChannels] = {audio[0], audio[1]};
+    float* const* os =
+        oversamplers_[activeConfig_].upsample(inputPointers, kMaxChannels, numSamples);
+    const int factor = factorForConfig(activeConfig_);
+    const int osSamples = numSamples * factor;
+
+    // dry_os is tapped immediately after the input upsampler (ADR 0003).
+    for (int ch = 0; ch < kMaxChannels; ++ch) {
+        std::memcpy(dryOs_[ch].data(), os[ch], sizeof(float) * static_cast<std::size_t>(osSamples));
+    }
+
+    if (gainCell_ != nullptr) {
+        GainCellBlock block{};
+        block.numSamples = osSamples;
+        block.detectorLink = params_.global.detectorLink;
+        block.audio[0] = os[0];
+        block.audio[1] = os[1];
+        // Internal detector: the cell sees the processed audio as its key input.
+        block.sidechain[0] = os[0];
+        block.sidechain[1] = os[1];
+        gainCell_->process(block);
+    }
+
+    const float mix = std::clamp(params_.global.mix, 0.0f, 1.0f);
+    if (params_.global.delta) {
+        for (int ch = 0; ch < kMaxChannels; ++ch) {
+            for (int i = 0; i < osSamples; ++i) {
+                os[ch][i] -= dryOs_[ch][static_cast<std::size_t>(i)];
+            }
+        }
+    } else if (mix < 1.0f) {
+        const float dryGain = 1.0f - mix;
+        for (int ch = 0; ch < kMaxChannels; ++ch) {
+            for (int i = 0; i < osSamples; ++i) {
+                os[ch][i] = (mix * os[ch][i]) + (dryGain * dryOs_[ch][static_cast<std::size_t>(i)]);
+            }
+        }
+    }
+
+    float* outputPointers[kMaxChannels] = {audio[0], nullptr};
+    if (activeChannels >= 2) {
+        outputPointers[1] = channels[1] + offset;
+    } else {
+        outputPointers[1] = monoOutScratch_.data();
+    }
+    oversamplers_[activeConfig_].downsample(outputPointers, kMaxChannels, numSamples);
+}
+
+void MeshEngine::applyCrossfade(float* const* channels, int activeChannels, int offset,
+                                int numSamples) noexcept {
+    const int holdLength = std::max(1, static_cast<int>(std::lround(kHoldSeconds * sampleRate_)));
+    const int fadeSpan = std::max(1, crossfadeLength_ - holdLength);
+    const int start = crossfadeLength_ - crossfadeRemaining_;
+
+    for (int i = 0; i < numSamples; ++i) {
+        const int position = start + i;
+        if (position >= crossfadeLength_) {
+            break;
+        }
+        float weight = 0.0f;
+        if (position < holdLength) {
+            weight = raisedCosine(static_cast<double>(position) / static_cast<double>(holdLength));
+            for (int ch = 0; ch < activeChannels; ++ch) {
+                const float dry = bypassOut_[ch][static_cast<std::size_t>(i)];
+                channels[ch][offset + i] = (lastOutput_[ch] * (1.0f - weight)) + (dry * weight);
+            }
+        } else {
+            weight = raisedCosine(static_cast<double>(position - holdLength) /
+                                  static_cast<double>(fadeSpan));
+            for (int ch = 0; ch < activeChannels; ++ch) {
+                const float dry = bypassOut_[ch][static_cast<std::size_t>(i)];
+                const float wet = channels[ch][offset + i];
+                channels[ch][offset + i] = (dry * (1.0f - weight)) + (wet * weight);
+            }
+        }
+    }
+
+    crossfadeRemaining_ -= numSamples;
+    if (crossfadeRemaining_ < 0) {
+        crossfadeRemaining_ = 0;
     }
 }
 
@@ -56,61 +255,51 @@ void MeshEngine::process(float* const* channels, int numChannels, int numSamples
     // entry point; the guard restores the host thread's MXCSR on exit.
     const ScopedFlushToZero flushGuard;
 
-    const int activeChannels = std::min(numChannels, kMaxChannels);
+    const int activeChannels = ((numChannels >= 2) && (channels[1] != nullptr)) ? 2 : 1;
 
-    // Sanitize before any processing so a poisoned sample cannot reach the
-    // feedback loop. Null channel pointers are skipped, never dereferenced.
     for (int channel = 0; channel < activeChannels; ++channel) {
         sanitizeBuffer(channels[channel], numSamples);
     }
 
-    if (gainCell_ == nullptr) {
-        return; // scaffold passthrough
-    }
-
-    // Never hand the cell more frames than it was prepared for.
-    int chunkLimit = (maxBlockSize_ > 0) ? maxBlockSize_ : numSamples;
-    if (activeChannels < 2) {
-        const int scratchCapacity = static_cast<int>(monoScratch_.size());
-        chunkLimit = std::min(chunkLimit, scratchCapacity > 0 ? scratchCapacity : numSamples);
-    }
-    if (chunkLimit <= 0) {
+    if (!prepared_) {
         return;
     }
+
+    const bool trueBypass = params_.global.trueBypass;
+    const bool dryOnly = trueBypass || ((params_.global.mix <= 0.0f) && !params_.global.delta);
+    const int chunkLimit = (maxBlockSize_ > 0) ? maxBlockSize_ : numSamples;
 
     for (int offset = 0; offset < numSamples; offset += chunkLimit) {
         const int chunk = std::min(chunkLimit, numSamples - offset);
 
-        GainCellBlock block{};
-        block.numSamples = chunk;
-        block.detectorLink = params_.global.detectorLink;
+        // The integer-delay dry path is advanced every block so it is always
+        // aligned, whether or not Mix/True Bypass is currently reading it.
+        advanceBypass(channels, activeChannels, offset, chunk);
 
-        if ((activeChannels >= 2) && (channels[1] != nullptr)) {
-            block.audio[0] = channels[0] + offset;
-            block.audio[1] = channels[1] + offset;
-        } else {
-            // Mono is presented to the stereo-pair cell as dual-mono using a
-            // pre-allocated scratch buffer; channel 0 carries the result.
-            if (monoScratch_.size() < static_cast<std::size_t>(chunk)) {
-                return;
-            }
-            std::memcpy(monoScratch_.data(), channels[0] + offset,
-                        sizeof(float) * static_cast<std::size_t>(chunk));
-            block.audio[0] = channels[0] + offset;
-            block.audio[1] = monoScratch_.data();
+        // Keep the wet path running at Mix = 0 so the cell and filters stay
+        // warm; True Bypass freezes them.
+        if (!trueBypass) {
+            processWet(channels, activeChannels, offset, chunk);
         }
 
-        // Internal detector: the cell sees the processed audio as its key input.
-        block.sidechain[0] = block.audio[0];
-        block.sidechain[1] = block.audio[1];
+        if (dryOnly) {
+            for (int ch = 0; ch < activeChannels; ++ch) {
+                std::memcpy(channels[ch] + offset, bypassOut_[ch].data(),
+                            sizeof(float) * static_cast<std::size_t>(chunk));
+            }
+        }
 
-        gainCell_->process(block);
+        if (crossfadeRemaining_ > 0) {
+            applyCrossfade(channels, activeChannels, offset, chunk);
+        }
     }
 
     // Defensive: a buggy cell must never emit a non-finite sample downstream.
     for (int channel = 0; channel < activeChannels; ++channel) {
         sanitizeBuffer(channels[channel], numSamples);
+        lastOutput_[channel] = channels[channel][numSamples - 1];
     }
+    hasProcessed_ = true;
 }
 
 } // namespace mesh_dsp

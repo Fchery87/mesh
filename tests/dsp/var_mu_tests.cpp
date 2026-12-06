@@ -24,6 +24,7 @@ mesh_dsp::EngineParams defaultParams() {
     params.global.thdColor = 1.0f;
     params.channel[0].bias = 5.0f;
     params.channel[1].bias = 5.0f;
+    params.config.liveOversampling = mesh_dsp::OversamplingFactor::Off;
     return params;
 }
 

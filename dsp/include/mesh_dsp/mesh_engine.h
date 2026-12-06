@@ -3,16 +3,19 @@
 #include <vector>
 
 #include "mesh_dsp/igain_cell.h"
+#include "mesh_dsp/oversampler.h"
 #include "mesh_dsp/params.h"
 
 namespace mesh_dsp {
 
 // Top-level DSP shell.
 //
-// Ticket 01 ships a sanitizing passthrough so later stages (Koren transfer
-// curve, oversampled feedback core, parallel mix) can be measured against a
-// known-good baseline. The IGainCell seam is wired here; VarMuCell is installed
-// by tickets 02 and 03.
+// Ticket 04 inserts the oversampling engine. The installed IGainCell always
+// runs at the oversampled rate; dry_os is tapped immediately after the input
+// upsampler, and Mix/Delta are performed in the oversampled domain before the
+// single shared downsampler (ADR 0003). At Mix = 0 or True Bypass the output is
+// a pure integer-delay copy of the input, so latency-compensated nulls are
+// exact.
 class MeshEngine {
 public:
     MeshEngine() noexcept = default;
@@ -21,8 +24,9 @@ public:
     MeshEngine(MeshEngine&&) = delete;
     MeshEngine& operator=(MeshEngine&&) = delete;
 
-    // Off the audio thread. Allocates the mono scratch buffer once so the
-    // render path never allocates.
+    // Off the audio thread. Builds every oversampler configuration (Off/2x/4x/
+    // 8x, Min-Phase and Linear-Phase) and all scratch buffers up to 8x, so a
+    // live configuration switch never allocates on the audio thread.
     void prepare(double sampleRate, int maxBlockSize);
 
     // Returns every stateful element to rest.
@@ -35,25 +39,60 @@ public:
     [[nodiscard]] double sampleRate() const noexcept { return sampleRate_; }
     [[nodiscard]] int maxBlockSize() const noexcept { return maxBlockSize_; }
     [[nodiscard]] bool isPrepared() const noexcept { return prepared_; }
+    [[nodiscard]] int latencySamples() const noexcept { return latency_; }
+    [[nodiscard]] OversamplingFactor oversamplingFactor() const noexcept {
+        return params_.config.liveOversampling;
+    }
+    [[nodiscard]] PhaseMode phaseMode() const noexcept { return params_.config.phaseMode; }
 
     [[nodiscard]] const EngineParams& params() const noexcept { return params_; }
-    // Message thread only: forwards to the installed cell, which may rebuild
-    // state. Never call this from process().
+    // Message thread only: selects the pre-built oversampler and re-prepares
+    // the cell for the new rate. Latency updates off the audio thread. A live
+    // configuration change crossfades the output over ~10 ms.
     void setParams(const EngineParams& params) noexcept;
 
     // Audio thread. `channels` holds 1 (mono) or 2 (stereo) pointers of
     // numSamples floats each. Hostile input (NaN, +/-Inf, subnormal) is
-    // sanitized on entry and output is always finite, so a passthrough preserves
-    // every normal-range sample bit for bit.
+    // sanitized on entry and output is always finite.
     void process(float* const* channels, int numChannels, int numSamples) noexcept;
 
 private:
+    static constexpr int kMaxChannels = 2;
+    static constexpr int kConfigCount = 8; // 4 factors x 2 phase modes
+    static constexpr int kBypassCapacity = 256;
+    static constexpr double kCrossfadeSeconds = 0.010;
+    static constexpr double kHoldSeconds = 0.001;
+
+    [[nodiscard]] static int configIndex(OversamplingFactor factor, PhaseMode phase) noexcept;
+    [[nodiscard]] static int factorForConfig(int config) noexcept;
+    void prepareCell() noexcept;
+    void advanceBypass(const float* const* channels, int activeChannels, int offset,
+                       int numSamples) noexcept;
+    void processWet(float* const* channels, int activeChannels, int offset,
+                    int numSamples) noexcept;
+    void applyCrossfade(float* const* channels, int activeChannels, int offset,
+                        int numSamples) noexcept;
+
     IGainCell* gainCell_ = nullptr;
     EngineParams params_{};
-    std::vector<float> monoScratch_{};
+    std::vector<float> monoInScratch_{};
+    std::vector<float> monoOutScratch_{};
+    std::vector<float> dryOs_[kMaxChannels]{};
+    std::vector<float> bypassOut_[kMaxChannels]{};
+    std::vector<float> bypassDelay_[kMaxChannels]{};
+
+    Oversampler oversamplers_[kConfigCount]{};
+    int activeConfig_ = 0;
+    int latency_ = 0;
     double sampleRate_ = 48000.0;
     int maxBlockSize_ = 0;
     bool prepared_ = false;
+    bool hasProcessed_ = false;
+
+    int bypassWrite_ = 0;
+    int crossfadeRemaining_ = 0;
+    int crossfadeLength_ = 0;
+    float lastOutput_[kMaxChannels] = {0.0f, 0.0f};
 };
 
 } // namespace mesh_dsp

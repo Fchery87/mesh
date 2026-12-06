@@ -17,6 +17,7 @@ mesh_dsp::EngineParams paramsFor(mesh_dsp::TimeConstant timeConstant, float thre
     params.global.calibrationDbfs = -18.0f;
     params.global.thdColor = 1.0f;
     params.global.balance = balance;
+    params.config.liveOversampling = mesh_dsp::OversamplingFactor::Off;
     for (auto& channel : params.channel) {
         channel.bias = 5.0f;
         channel.threshold = threshold;

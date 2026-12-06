@@ -39,6 +39,7 @@ struct Options {
     bool signalSpecified = false;
     bool signalShapeSpecified = false;
     bool engineParametersSpecified = false;
+    bool unappliedParametersSpecified = false;
     bool inputFlagsIgnored = false;
     bool help = false;
 };
@@ -353,6 +354,7 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
             }
             options.engineParams.channel[1].inputDb = options.engineParams.channel[0].inputDb;
             options.engineParametersSpecified = true;
+            options.unappliedParametersSpecified = true;
         } else if (arg == "--threshold") {
             if (!takeFloat("--threshold", options.engineParams.channel[0].threshold)) {
                 return false;
@@ -371,6 +373,7 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
             }
             options.engineParams.channel[1].outputDb = options.engineParams.channel[0].outputDb;
             options.engineParametersSpecified = true;
+            options.unappliedParametersSpecified = true;
         } else if (arg == "--attack") {
             if (!takeFloat("--attack", options.engineParams.channel[0].attack)) {
                 return false;
@@ -430,6 +433,7 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
                 return false;
             }
             options.engineParametersSpecified = true;
+            options.unappliedParametersSpecified = true;
         } else if (arg == "--oversampling") {
             std::string text;
             if (!takeValue("--oversampling", text)) {
@@ -463,12 +467,15 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
                 return false;
             }
             options.engineParametersSpecified = true;
+            options.unappliedParametersSpecified = true;
         } else if (arg == "--listen") {
             options.engineParams.global.sidechainListen = true;
             options.engineParametersSpecified = true;
+            options.unappliedParametersSpecified = true;
         } else if (arg == "--auto-gain") {
             options.engineParams.global.autoGain = true;
             options.engineParametersSpecified = true;
+            options.unappliedParametersSpecified = true;
         } else if (arg == "--unit-seed") {
             std::string text;
             if (!takeValue("--unit-seed", text)) {
@@ -692,7 +699,7 @@ int runRender(const Options& options, std::string& error) {
 
     const double peak = peakDbfs(audio);
     std::cout << "wrote " << audio.frames() << " frames @ " << audio.sampleRate << " Hz, "
-              << audio.channels << " ch, peak "
+              << audio.channels << " ch, latency " << engine.latencySamples() << " samples, peak "
               << (std::isfinite(peak) ? std::to_string(peak) : std::string("-inf")) << " dBFS -> "
               << options.outputPath << "\n";
     return kOk;
@@ -716,11 +723,9 @@ int main(int argc, char** argv) {
             return kOk;
         }
 
-        if (options.engineParametersSpecified) {
-            // Honesty over silence: these flags reach the parameter struct but
-            // the passthrough scaffold does not apply them yet.
-            std::cerr << "warning: engine parameters are accepted but not applied by the "
-                         "passthrough engine (tickets 02-04)\n";
+        if (options.unappliedParametersSpecified) {
+            std::cerr << "warning: Input/Output trim, Stereo Topology, Sidechain Source/Listen, "
+                         "and Auto Gain are accepted but not applied yet (later tickets)\n";
         }
         if (options.inputFlagsIgnored) {
             std::cerr << "warning: signal-shaping flags (--rate/--channels/--db/--freq/"

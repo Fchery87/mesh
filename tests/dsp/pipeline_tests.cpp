@@ -9,6 +9,15 @@
 
 namespace {
 
+// These tests exercise interleaving, not oversampling; select the exact
+// base-rate path so the half-gain expectations stay sample-exact.
+mesh_dsp::EngineParams baseRateParams() {
+    mesh_dsp::EngineParams params;
+    params.config.liveOversampling = mesh_dsp::OversamplingFactor::Off;
+    params.config.phaseMode = mesh_dsp::PhaseMode::MinimumPhase;
+    return params;
+}
+
 // Halves every sample through the planar cell API.
 class HalfGainCell final : public mesh_dsp::IGainCell {
 public:
@@ -51,6 +60,7 @@ TEST_CASE("processInterleaved deinterleaves before calling the planar engine") {
 
     mesh_dsp::MeshEngine engine;
     engine.prepare(48000.0, 64);
+    engine.setParams(baseRateParams());
     HalfGainCell cell;
     engine.setGainCell(&cell);
 
@@ -71,6 +81,7 @@ TEST_CASE("processInterleaved handles mono and non-multiple block sizes") {
 
     mesh_dsp::MeshEngine engine;
     engine.prepare(44100.0, 16);
+    engine.setParams(baseRateParams());
     HalfGainCell cell;
     engine.setGainCell(&cell);
 

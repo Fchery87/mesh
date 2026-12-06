@@ -46,6 +46,7 @@ FR_MAX_DROP_DB = -0.5
 ALIASING_MAX_DBFS = -90.0
 RIPPLE_MAX_DB = 0.2
 DELTA_NULL_MAX_DB = -110.0
+BYPASS_NULL_MAX_DB = -120.0
 STEP_TOLERANCE = 0.10
 
 # Time Constant position 1 is the engine default, so the rig can validate it
@@ -256,8 +257,8 @@ def measure_static_gr(renderer: Renderer, outdir: Path, rate: int) -> Metric:
     if baseline:
         status = "baseline"
         detail = (
-            "no detector yet: the default engine path has no gain reduction; the cell's static "
-            "curve is reachable with --cell varmu, and the detector lands in ticket 03"
+            "the default engine path has no gain cell yet (ticket 07/08); the cell's static "
+            "curve is reachable with --cell varmu and the detector is implemented"
         )
     elif monotonic and plausible:
         status = "ok"
@@ -314,6 +315,12 @@ def measure_step_timing(
         # the feedback loop has a fixed gain. The step criterion is 10 dB steady
         # GR; -3 dBFS with threshold 10 lands there.
         "--thd", "0",
+        # The cell's verified table is at the 48 kHz x 2 = 96 kHz operating
+        # point. Render at 96 kHz with the engine's oversampler Off so the cell
+        # runs at exactly the rate the table was calibrated for; the engine's
+        # own oversampling is exercised by the ripple/aliasing/null metrics.
+        "--oversampling", "1",
+        "--phase", "min",
     )
     dry = renderer.render("step_dry", *base)
     wet_args = (*base, "--cell", test_cell) if test_cell else base
@@ -677,32 +684,46 @@ def measure_thd(
 def measure_aliasing(renderer: Renderer, outdir: Path, rate: int, has_oversampling: bool) -> Metric:
     tone_hz = 10000.0
     level_dbfs = -6.0
-    samples = renderer.render(
-        "alias",
-        "--signal", "sine",
-        "--db", str(level_dbfs),
-        "--freq", str(tone_hz),
-        "--seconds", "1.0",
-        "--rate", str(rate),
-    )
-    signal = mono(samples)[int(0.1 * rate) :]
-    window = windows.blackmanharris(int(0.5 * rate))
-    segment = signal[: window.size] * window
-    magnitudes = 2.0 * np.abs(np.fft.rfft(segment)) / float(np.sum(window))
-    bins = np.fft.rfftfreq(window.size, d=1.0 / rate)
-    levels = np.array([amplitude_to_db(value) for value in magnitudes])
+    worst_floor = DB_FLOOR
+    worst_levels: np.ndarray | None = None
+    worst_bins: np.ndarray | None = None
+    worst_phase = "min"
 
-    excluded = (np.abs(bins - tone_hz) < 500.0) | (bins < 20.0)
-    candidates = levels[~excluded]
-    floor = float(np.max(candidates)) if candidates.size else DB_FLOOR
+    for phase in ("min", "linear"):
+        samples = renderer.render(
+            f"alias_{phase}",
+            "--signal", "sine",
+            "--db", str(level_dbfs),
+            "--freq", str(tone_hz),
+            "--seconds", "1.0",
+            "--rate", str(rate),
+            "--oversampling", "4",
+            "--phase", phase,
+        )
+        signal = mono(samples)[int(0.1 * rate) :]
+        window = windows.blackmanharris(int(0.5 * rate))
+        segment = signal[: window.size] * window
+        magnitudes = 2.0 * np.abs(np.fft.rfft(segment)) / float(np.sum(window))
+        bins = np.fft.rfftfreq(window.size, d=1.0 / rate)
+        levels = np.array([amplitude_to_db(value) for value in magnitudes])
+
+        excluded = (np.abs(bins - tone_hz) < 500.0) | (bins < 20.0)
+        candidates = levels[~excluded]
+        floor = float(np.max(candidates)) if candidates.size else DB_FLOOR
+        if floor > worst_floor:
+            worst_floor = floor
+            worst_levels = levels
+            worst_bins = bins
+            worst_phase = phase
 
     figure, axis = plt.subplots(figsize=(7.2, 4.2))
-    axis.plot(bins[1:], levels[1:], color="#1f77b4", linewidth=0.8)
+    if worst_bins is not None and worst_levels is not None:
+        axis.plot(worst_bins[1:], worst_levels[1:], color="#1f77b4", linewidth=0.8)
     axis.axvspan(tone_hz - 500.0, tone_hz + 500.0, color="#ff7f0e", alpha=0.12, label="excluded tone")
     axis.axhline(ALIASING_MAX_DBFS, color="#d62728", linestyle=":", label="-90 dBFS limit")
     axis.set_xlabel("Frequency (Hz)")
     axis.set_ylabel("Amplitude (dBFS)")
-    axis.set_title("Aliasing floor @ 10 kHz, -6 dBFS")
+    axis.set_title(f"Aliasing floor @ 10 kHz, -6 dBFS, 4x {worst_phase}-phase")
     axis.set_ylim(-200, 5)
     axis.grid(True, alpha=0.3)
     axis.legend(loc="lower left")
@@ -710,68 +731,132 @@ def measure_aliasing(renderer: Renderer, outdir: Path, rate: int, has_oversampli
 
     return Metric(
         name="Aliasing floor",
-        status="baseline" if not has_oversampling else ("ok" if floor <= ALIASING_MAX_DBFS else "fail"),
-        value=finite(floor),
+        status="baseline" if not has_oversampling else ("ok" if worst_floor <= ALIASING_MAX_DBFS else "fail"),
+        value=finite(worst_floor),
         unit="dBFS worst non-tone bin",
         detail=(
             "no oversampler in the engine yet; this is the clean-source FFT floor"
             if not has_oversampling
-            else "10 kHz at -6 dBFS, tone region and DC excluded"
+            else f"10 kHz at -6 dBFS, 4x oversampling, both phase modes; worst is {worst_phase}-phase"
         ),
         threshold="<= -90 dBFS",
         plot=plot,
-        extra={"tone_hz": tone_hz, "floor_dbfs": floor},
+        extra={"tone_hz": tone_hz, "floor_dbfs": worst_floor, "worst_phase": worst_phase},
     )
+
+
+def _best_alignment(signal: np.ndarray, reference: np.ndarray, max_lag: int = 128) -> int:
+    """Integer lag that best aligns `signal` (delayed) to `reference`."""
+    length = min(signal.size, reference.size)
+    best_lag = 0
+    best_error: float | None = None
+    for lag in range(0, min(max_lag, length) + 1):
+        compare = length - lag
+        if compare <= 0:
+            break
+        difference = signal[lag : lag + compare] - reference[:compare]
+        error = float(np.mean(np.square(difference)))
+        if best_error is None or error < best_error:
+            best_error = error
+            best_lag = lag
+    return best_lag
 
 
 def measure_parallel_ripple(
     renderer: Renderer, outdir: Path, rate: int, has_mix: bool
 ) -> Metric:
     level_dbfs = -18.0
-    arguments = (
+    configurations = (
+        (2, "min"),
+        (4, "min"),
+        (8, "min"),
+        (2, "linear"),
+        (4, "linear"),
+        (8, "linear"),
+    )
+    worst_ripple = 0.0
+    worst_levels: np.ndarray | None = None
+    worst_label = ""
+
+    # A dry sweep with the same generator has its own ~0.15 dB Hilbert-envelope
+    # wander. Measuring the wet-minus-dry level difference removes that source
+    # artifact and isolates the processing magnitude error the spec cares about.
+    reference_args = (
         "--signal", "sweep",
         "--db", str(level_dbfs),
         "--sweep-start", "20",
         "--sweep-end", "20000",
-        "--seconds", "3.0",
+        "--seconds", "2.0",
         "--rate", str(rate),
+        "--oversampling", "1",
     )
-    if has_mix:
-        arguments = (*arguments, "--mix", "0.5")
+    reference = mono(renderer.render("ripple_reference", *reference_args))
 
-    samples = renderer.render("ripple", *arguments)
-    signal = mono(samples)
-    envelope = np.abs(hilbert(signal))
-    trim = max(1, int(0.05 * envelope.size))
-    core = envelope[trim:-trim]
-    levels = np.array([amplitude_to_db(float(value)) for value in core])
-    ripple = float(np.percentile(levels, 95) - np.percentile(levels, 5))
+    for factor, phase in configurations:
+        arguments = (
+            "--signal", "sweep",
+            "--db", str(level_dbfs),
+            "--sweep-start", "20",
+            "--sweep-end", "20000",
+            "--seconds", "2.0",
+            "--rate", str(rate),
+            "--mix", "0.5",
+            "--cell", "varmu",
+            "--reduction-db", "0",
+            "--thd", "0",
+            "--oversampling", str(factor),
+            "--phase", phase,
+        )
+        samples = renderer.render(f"ripple_{factor}_{phase}", *arguments)
+        wet = mono(samples)
+        lag = _best_alignment(wet, reference)
+        length = min(wet.size, reference.size) - lag
+        if length <= 16:
+            continue
+        wet_segment = wet[lag : lag + length]
+        dry_segment = reference[:length]
+        wet_envelope = np.abs(hilbert(wet_segment))
+        dry_envelope = np.abs(hilbert(dry_segment))
+        trim = max(1, int(0.05 * wet_envelope.size))
+        wet_core = wet_envelope[trim:-trim]
+        dry_core = dry_envelope[trim:-trim]
+        levels = np.array([amplitude_to_db(float(value)) for value in wet_core]) - np.array(
+            [amplitude_to_db(float(value)) for value in dry_core]
+        )
+        ripple = float(np.percentile(levels, 95) - np.percentile(levels, 5))
+        if ripple > worst_ripple:
+            worst_ripple = ripple
+            worst_levels = levels
+            worst_label = f"{factor}x {phase}"
 
-    time_axis = np.arange(signal.size) / float(rate)
     figure, axis = plt.subplots(figsize=(7.2, 4.2))
-    axis.plot(time_axis[trim:-trim], levels, color="#9467bd", linewidth=0.8)
-    axis.axhline(float(np.percentile(levels, 95)), color="#ff7f0e", linestyle="--", label="p95")
-    axis.axhline(float(np.percentile(levels, 5)), color="#ff7f0e", linestyle="--", label="p5")
+    if worst_levels is not None:
+        time_axis = np.arange(worst_levels.size) / float(rate)
+        axis.plot(time_axis, worst_levels, color="#9467bd", linewidth=0.8)
+        axis.axhline(float(np.percentile(worst_levels, 95)), color="#ff7f0e", linestyle="--",
+                     label="p95")
+        axis.axhline(float(np.percentile(worst_levels, 5)), color="#ff7f0e", linestyle="--",
+                     label="p5")
     axis.set_xlabel("Time (s)")
-    axis.set_ylabel("Envelope (dB)")
-    axis.set_title("Parallel 50% mix magnitude ripple (sweep)")
+    axis.set_ylabel("Wet minus dry envelope (dB)")
+    axis.set_title(f"Parallel 50% mix magnitude ripple (worst: {worst_label or 'n/a'})")
     axis.grid(True, alpha=0.3)
     axis.legend(loc="lower right")
     plot = save_figure(figure, outdir, "parallel_ripple.png")
 
     return Metric(
         name="Parallel magnitude ripple",
-        status="baseline" if not has_mix else ("ok" if ripple <= RIPPLE_MAX_DB else "fail"),
-        value=finite(ripple),
+        status="baseline" if not has_mix else ("ok" if worst_ripple <= RIPPLE_MAX_DB else "fail"),
+        value=finite(worst_ripple),
         unit="dB p95-p5",
         detail=(
             "Mix is accepted but not applied yet, so this is the dry sweep, not a parallel path"
             if not has_mix
-            else "20 Hz-20 kHz sweep at Mix = 50%"
+            else f"20 Hz-20 kHz sweep at Mix = 50%, 0 dB GR, Color 0; worst {worst_label}"
         ),
         threshold="+/- 0.1 dB",
         plot=plot,
-        extra={"ripple_db": ripple},
+        extra={"ripple_db": worst_ripple, "worst_configuration": worst_label},
     )
 
 
@@ -784,55 +869,161 @@ def measure_delta_null(
         "--noise-seed", "7",
         "--seconds", "2.0",
         "--rate", str(rate),
+        "--cell", "varmu",
+        "--reduction-db", "0",
+        "--thd", "0",
+        "--oversampling", "4",
+        "--phase", "min",
     )
     wet = renderer.render("delta_off", *common)
-    delta_args = ("--delta",) if has_delta else ()
-    delta = renderer.render("delta_on", *common, *delta_args)
-    if not has_delta:
-        # Same render twice; the metric is honestly reported as unavailable.
+    if has_delta:
+        # A perfect 0 dB GR Delta is silent, which is the point of the metric.
+        delta = renderer.render("delta_on", *common, "--delta", allow_silence=True)
+    else:
         delta = wet
 
-    length = min(wet.shape[0], delta.shape[0])
-    difference = mono(delta[:length]) - mono(wet[:length])
-    reference = rms(mono(wet[:length]))
-    null_depth = amplitude_to_db(rms(difference)) - amplitude_to_db(reference)
+    wet_level = amplitude_to_db(rms(wet))
+    delta_level = amplitude_to_db(rms(delta))
+    null_depth = delta_level - wet_level
 
     figure, axis = plt.subplots(figsize=(7.2, 4.2))
+    length = min(wet.shape[0], delta.shape[0]) if has_delta else wet.shape[0]
     window = windows.hann(min(length, int(0.5 * rate)))
     for label, signal, color in (("wet", mono(wet), "#1f77b4"), ("delta", mono(delta), "#d62728")):
         magnitudes = 2.0 * np.abs(np.fft.rfft(signal[: window.size] * window)) / float(np.sum(window))
         bins = np.fft.rfftfreq(window.size, d=1.0 / rate)
-        axis.semilogx(bins[1:], [amplitude_to_db(value) for value in magnitudes[1:]], color=color, label=label)
+        axis.semilogx(bins[1:], [amplitude_to_db(value) for value in magnitudes[1:]], color=color,
+                      label=label)
     axis.set_xlabel("Frequency (Hz)")
     axis.set_ylabel("Amplitude (dBFS)")
-    axis.set_title("Delta null (pink noise)")
+    axis.set_title("Delta null (pink noise, 0 dB GR, Color 0, 4x)")
     axis.set_xlim(20, 20000)
-    axis.set_ylim(-160, 0)
+    axis.set_ylim(-200, 0)
     axis.grid(True, which="both", alpha=0.3)
     axis.legend(loc="lower left")
     plot = save_figure(figure, outdir, "delta_null.png")
 
-    identical = rms(difference) <= 0.0
-    if not has_delta or identical:
+    if not has_delta:
         return Metric(
             name="Delta null",
             status="baseline",
             value=None,
-            unit="dB null depth",
+            unit="dB delta level",
             detail="Delta is not implemented yet; wet and Delta renders are identical",
             threshold="<= -110 dBFS",
             plot=plot,
-            extra={"null_db": None},
+            extra={"delta_dbfs": None, "null_db": None},
         )
     return Metric(
         name="Delta null",
-        status="ok" if null_depth <= DELTA_NULL_MAX_DB else "fail",
+        status="ok" if delta_level <= DELTA_NULL_MAX_DB else "fail",
         value=finite(null_depth),
-        unit="dB null depth",
-        detail="wet minus dry residual measured",
-        threshold="<= -110 dBFS",
+        unit="dB delta level relative to wet",
+        detail=(
+            f"0 dB GR, Color 0, 4x min-phase: delta {delta_level:.1f} dBFS, "
+            f"wet {wet_level:.1f} dBFS, relative null {null_depth:.1f} dB"
+        ),
+        threshold="<= -110 dBFS absolute",
         plot=plot,
-        extra={"null_db": null_depth},
+        extra={"delta_dbfs": delta_level, "wet_dbfs": wet_level, "null_db": null_depth},
+    )
+
+
+def measure_bypass_null(
+    renderer: Renderer, outdir: Path, rate: int, has_mix: bool, has_bypass: bool
+) -> Metric:
+    signal_args = (
+        "--signal", "pink",
+        "--db", "-18",
+        "--noise-seed", "11",
+        "--seconds", "1.0",
+        "--rate", str(rate),
+    )
+    reference = renderer.render("bypass_reference", *signal_args, "--oversampling", "1")
+    reference_mono = mono(reference)
+    reference_rms = rms(reference_mono)
+
+    configurations = (
+        (1, "min"),
+        (2, "min"),
+        (4, "min"),
+        (8, "min"),
+        (2, "linear"),
+        (4, "linear"),
+        (8, "linear"),
+    )
+    worst_null = -np.inf
+    worst_label = ""
+    worst_residual: np.ndarray | None = None
+    worst_latency = 0
+
+    for factor, phase in configurations:
+        for mode, flag in (("mix0", ("--mix", "0")), ("bypass", ("--bypass",))):
+            samples = renderer.render(
+                f"bypass_{factor}_{phase}_{mode}",
+                *signal_args,
+                "--oversampling", str(factor),
+                "--phase", phase,
+                *flag,
+            )
+            output = mono(samples)
+            length = min(output.size, reference_mono.size)
+            best_null = None
+            best_residual: np.ndarray | None = None
+            best_lag = 0
+            for lag in range(0, min(128, length) + 1):
+                compare = length - lag
+                if compare <= 0:
+                    break
+                difference = output[lag : lag + compare] - reference_mono[:compare]
+                depth = amplitude_to_db(rms(difference)) - amplitude_to_db(reference_rms)
+                if best_null is None or depth < best_null:
+                    best_null = depth
+                    best_residual = difference
+                    best_lag = lag
+            if best_null is not None and best_null > worst_null:
+                worst_null = best_null
+                worst_label = f"{factor}x {phase} {mode}"
+                worst_residual = best_residual
+                worst_latency = best_lag
+
+    figure, axis = plt.subplots(figsize=(7.2, 4.2))
+    if worst_residual is not None and worst_residual.size:
+        window = windows.hann(min(worst_residual.size, int(0.5 * rate)))
+        magnitudes = 2.0 * np.abs(np.fft.rfft(worst_residual[: window.size] * window)) / float(
+            np.sum(window)
+        )
+        bins = np.fft.rfftfreq(window.size, d=1.0 / rate)
+        axis.semilogx(bins[1:], [amplitude_to_db(value) for value in magnitudes[1:]],
+                      color="#1f77b4")
+    axis.axhline(BYPASS_NULL_MAX_DB, color="#d62728", linestyle=":", label="-120 dBFS limit")
+    axis.set_xlabel("Frequency (Hz)")
+    axis.set_ylabel("Residual (dBFS)")
+    axis.set_title(f"Latency-compensated bypass null (worst: {worst_label or 'n/a'})")
+    axis.set_xlim(20, 20000)
+    axis.set_ylim(-200, 0)
+    axis.grid(True, which="both", alpha=0.3)
+    axis.legend(loc="lower left")
+    plot = save_figure(figure, outdir, "bypass_null.png")
+
+    available = has_mix and has_bypass
+    return Metric(
+        name="Latency-compensated bypass null",
+        status="baseline" if not available else ("ok" if worst_null <= BYPASS_NULL_MAX_DB else "fail"),
+        value=finite(worst_null),
+        unit="dB null (worst)",
+        detail=(
+            "Mix/True Bypass are not applied yet, so this compares identical renders"
+            if not available
+            else (
+                f"Mix 0 and True Bypass, Off/2x/4x/8x in both phase modes at 48 kHz; "
+                f"worst {worst_label}, aligned at {worst_latency} samples"
+            )
+        ),
+        threshold="<= -120 dBFS",
+        plot=plot,
+        extra={"null_db": worst_null, "worst_configuration": worst_label,
+               "latency_samples": worst_latency},
     )
 
 
@@ -1012,12 +1203,18 @@ def main(argv: list[str] | None = None) -> int:
             "--seconds", "0.3", "--rate", str(args.rate),
         )
         capabilities = {
-            "gain reduction (threshold)": renderer.flag_has_effect(("--threshold", "10"), probe),
+            "gain reduction (threshold)": renderer.flag_has_effect(
+                ("--threshold", "10"), (*probe, "--cell", "varmu")
+            ),
             "static gain reduction (cell)": static_reduction_available(renderer, args.rate),
             "parallel mix": renderer.flag_has_effect(("--mix", "0"), probe),
             "delta": renderer.flag_has_effect(("--delta",), probe),
+            "true bypass": renderer.flag_has_effect(("--bypass",), probe),
             "oversampling": renderer.flag_has_effect(("--oversampling", "8"), probe),
-            "THD/color": renderer.flag_has_effect(("--thd", "2"), probe),
+            "phase mode": renderer.flag_has_effect(("--phase", "linear"), probe),
+            "THD/color": renderer.flag_has_effect(
+                ("--thd", "2"), (*probe, "--cell", "varmu", "--reduction-db", "6")
+            ),
         }
         has_gain_reduction = capabilities["gain reduction (threshold)"]
         has_static_reduction = capabilities["static gain reduction (cell)"]
@@ -1030,6 +1227,13 @@ def main(argv: list[str] | None = None) -> int:
             measure_aliasing(renderer, outdir, args.rate, capabilities["oversampling"]),
             measure_parallel_ripple(renderer, outdir, args.rate, capabilities["parallel mix"]),
             measure_delta_null(renderer, outdir, args.rate, capabilities["delta"]),
+            measure_bypass_null(
+                renderer,
+                outdir,
+                args.rate,
+                capabilities["parallel mix"],
+                capabilities["true bypass"],
+            ),
         ]
         for drop_in in args.drop_in:
             metrics.append(measure_drop_in(renderer, outdir, Path(drop_in)))
@@ -1037,8 +1241,10 @@ def main(argv: list[str] | None = None) -> int:
         metadata = {
             "renderer": str(renderer_path),
             "engine_stage": (
-                "ticket 03: step metric runs the internal VarMuCell loop via --cell varmu; "
-                "the default engine path installs the cell in ticket 07/08"
+                "ticket 04: pre-allocated Off/2x/4x/8x minimum-phase IIR and linear-phase FIR "
+                "oversampling, in-domain Mix/Delta, integer-delay Mix=0/True Bypass. The step "
+                "metric runs the cell at 96 kHz with --oversampling 1 (the verified table rate); "
+                "the default plugin cell install lands in ticket 07/08"
             ),
             "python": platform.python_version(),
             "numpy": np.__version__,

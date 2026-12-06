@@ -46,10 +46,17 @@ void VarMuCell::rebuild() noexcept {
     builtSeed_ = params_.config.unitSeed;
     built_ = true;
 
-    // Normalize against the IDEAL nominal slope, not the seeded one, so the
-    // seeded current scale is a real gain tolerance instead of cancelling out.
+    // Normalize against the ideal nominal slope evaluated through the same
+    // Hermite table interpolation the audio path uses. Using analyticSlope()
+    // directly left a ~2.6e-5 gain error at seed 0 because the nominal grid
+    // falls between table points, which broke the Delta null. Building the
+    // ideal table keeps seed 0 exactly unity while a non-zero seed still
+    // contributes its current-scale tolerance (the numerator is the seeded
+    // curve's slope).
     const float nominalGrid = -kNominalBias * kBiasVoltsPerStep;
-    const float idealSlope = KorenCurve::analyticSlope(nominalGrid, TubeParams{});
+    KorenCurve idealCurve;
+    idealCurve.build(TubeParams{});
+    const float idealSlope = idealCurve.slope(nominalGrid);
     makeup_ = (idealSlope > 0.0f) ? (1.0f / (2.0f * idealSlope * kDriveVoltsPerUnit)) : 0.0f;
 }
 

@@ -32,6 +32,15 @@ private:
     std::uint32_t state_;
 };
 
+// The passthrough tests assert exact base-rate behavior; the engine's spec
+// default is 2x oversampling, so select Off explicitly.
+mesh_dsp::EngineParams baseRateParams() {
+    mesh_dsp::EngineParams params;
+    params.config.liveOversampling = mesh_dsp::OversamplingFactor::Off;
+    params.config.phaseMode = mesh_dsp::PhaseMode::MinimumPhase;
+    return params;
+}
+
 // Test-only gain cell proving the IGainCell seam is usable end to end.
 class FixedGainCell final : public mesh_dsp::IGainCell {
 public:
@@ -77,6 +86,7 @@ public:
 TEST_CASE("MeshEngine passes normal-range stereo audio through bit-exactly") {
     mesh_dsp::MeshEngine engine;
     engine.prepare(48000.0, 512);
+    engine.setParams(baseRateParams());
     REQUIRE(engine.isPrepared());
 
     constexpr int kFrames = 512;
@@ -102,6 +112,7 @@ TEST_CASE("MeshEngine passes normal-range stereo audio through bit-exactly") {
 TEST_CASE("MeshEngine passes mono audio through bit-exactly") {
     mesh_dsp::MeshEngine engine;
     engine.prepare(44100.0, 64);
+    engine.setParams(baseRateParams());
 
     std::vector<float> mono(64);
     for (int i = 0; i < 64; ++i) {
@@ -120,6 +131,7 @@ TEST_CASE("MeshEngine passes mono audio through bit-exactly") {
 TEST_CASE("MeshEngine ignores null buffers and non-positive block sizes") {
     mesh_dsp::MeshEngine engine;
     engine.prepare(48000.0, 32);
+    engine.setParams(baseRateParams());
 
     std::vector<float> left(32, 0.5f);
     std::vector<float> right(32, -0.5f);
@@ -141,6 +153,7 @@ TEST_CASE("MeshEngine ignores null buffers and non-positive block sizes") {
 TEST_CASE("MeshEngine invokes an installed gain cell through the seam") {
     mesh_dsp::MeshEngine engine;
     engine.prepare(96000.0, 128);
+    engine.setParams(baseRateParams());
 
     FixedGainCell cell;
     engine.setGainCell(&cell);
@@ -178,7 +191,7 @@ TEST_CASE("MeshEngine invokes an installed gain cell through the seam") {
     CHECK(passthrough[0] == doctest::Approx(0.75f));
 
     // Detector link is forwarded from the engine parameters.
-    mesh_dsp::EngineParams params;
+    mesh_dsp::EngineParams params = baseRateParams();
     params.global.detectorLink = 0.25f;
     engine.setParams(params);
     engine.setGainCell(&cell);
@@ -189,6 +202,7 @@ TEST_CASE("MeshEngine invokes an installed gain cell through the seam") {
 TEST_CASE("MeshEngine sanitizes hostile input and always emits finite samples") {
     mesh_dsp::MeshEngine engine;
     engine.prepare(48000.0, 16);
+    engine.setParams(baseRateParams());
 
     constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
     constexpr float kInf = std::numeric_limits<float>::infinity();
@@ -217,6 +231,7 @@ TEST_CASE("MeshEngine sanitizes hostile input and always emits finite samples") 
 TEST_CASE("MeshEngine never hands the cell more frames than it was prepared for") {
     mesh_dsp::MeshEngine engine;
     engine.prepare(48000.0, 64);
+    engine.setParams(baseRateParams());
 
     FixedGainCell cell;
     engine.setGainCell(&cell);
@@ -237,6 +252,7 @@ TEST_CASE("MeshEngine never hands the cell more frames than it was prepared for"
 TEST_CASE("MeshEngine restores the caller's FPU state after processing") {
     mesh_dsp::MeshEngine engine;
     engine.prepare(48000.0, 32);
+    engine.setParams(baseRateParams());
 
     const bool before = mesh_dsp::flushToZeroEnabled();
     std::vector<float> left(32, 0.5f);
@@ -248,6 +264,7 @@ TEST_CASE("MeshEngine restores the caller's FPU state after processing") {
 TEST_CASE("MeshEngine ignores a null first channel") {
     mesh_dsp::MeshEngine engine;
     engine.prepare(48000.0, 32);
+    engine.setParams(baseRateParams());
 
     std::vector<float> right(32, 0.75f);
     float* channels[2] = {nullptr, right.data()};
