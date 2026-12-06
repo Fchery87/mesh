@@ -10,6 +10,28 @@ namespace {
     return std::isfinite(value) ? value : fallback;
 }
 
+// Closed-loop attack trim. The timing network runs in the gain-reduction
+// domain, so for attacks of 0.4 ms and slower the measured 10-90% point already
+// matches the table with a ~6% trim for the feedback tap. Below 0.4 ms the
+// audio probe's rectified envelope and the sample grid dominate the loop, so
+// the trim grows toward the 0.1 ms endpoint. Values are log-interpolated
+// between the table's short endpoints; the audio end-to-end test verifies them.
+[[nodiscard]] float loopAttackTrim(float attackMs) noexcept {
+    constexpr float kSlow = 1.06f; // >= 0.4 ms
+    constexpr float kMid = 1.21f;  // 0.2 ms
+    constexpr float kFast = 1.40f; // 0.1 ms
+    const float a = std::max(attackMs, 0.1f);
+    if (a >= 0.4f) {
+        return kSlow;
+    }
+    const float low = (a >= 0.2f) ? 0.2f : 0.1f;
+    const float high = (a >= 0.2f) ? 0.4f : 0.2f;
+    const float t = std::log(a / low) / std::log(high / low);
+    const float atLow = (a >= 0.2f) ? kMid : kFast;
+    const float atHigh = (a >= 0.2f) ? kSlow : kMid;
+    return atLow + (t * (atHigh - atLow));
+}
+
 } // namespace
 
 void VarMuCell::rebuild() noexcept {
@@ -31,18 +53,13 @@ void VarMuCell::updateDerived() noexcept {
         biasGridVolts_[channel] = -params_.channel[channel].bias * kBiasVoltsPerStep;
     }
 
+    // The timing network runs in the gain-reduction domain and its output is the
+    // cell's reported GR, so the table values map almost directly; the trim
+    // below covers the feedback tap and the sub-millisecond probe resolution.
+    // Release needs no trim (measured release matches the internal tau).
     Ballistics ballistics = ballisticsFor(params_.channel[0].timeConstant,
                                           params_.channel[0].attack, params_.channel[0].release);
-    // Closed-loop compensation. The detector taps the output, so the target GR
-    // falls as reduction is applied: the loop reaches the measured 10-90% point
-    // sooner than the open-loop CV step and releases later. These factors map
-    // the CV-domain table onto measured gain-reduction ballistics at the
-    // nominal operating point, verified by the end-to-end ballistics test.
-    ballistics.attackMs *= 2.4f;
-    ballistics.releaseMs *= 0.82f;
-    if (ballistics.sustainedReleaseMs > 0.0f) {
-        ballistics.sustainedReleaseMs *= 0.82f;
-    }
+    ballistics.attackMs *= loopAttackTrim(ballistics.attackMs);
     timing_.prepare(sampleRate(), ballistics);
 
     for (int index = 0; index < kControlTableSize; ++index) {

@@ -15,7 +15,8 @@ struct Times {
 };
 
 // Charges to a steady state, then releases, and measures 10-90% / 63.2%.
-Times measure(const mesh_dsp::Ballistics& ballistics, double rate, double burstMs = -1.0) {
+Times measure(const mesh_dsp::Ballistics& ballistics, double rate, double burstMs = -1.0,
+              float target = 1.0f) {
     mesh_dsp::TimingNetwork network;
     network.prepare(rate, ballistics);
 
@@ -24,11 +25,11 @@ Times measure(const mesh_dsp::Ballistics& ballistics, double rate, double burstM
     int first90 = -1;
     const int burstFrames = (burstMs > 0.0) ? static_cast<int>(rate * burstMs / 1000.0) : frames;
     for (int i = 0; i < burstFrames; ++i) {
-        const float value = network.process(1.0f);
-        if ((first10 < 0) && (value >= 0.1f)) {
+        const float value = network.process(target);
+        if ((first10 < 0) && (value >= 0.1f * target)) {
             first10 = i;
         }
-        if ((first90 < 0) && (value >= 0.9f)) {
+        if ((first90 < 0) && (value >= 0.9f * target)) {
             first90 = i;
         }
     }
@@ -124,8 +125,8 @@ TEST_CASE("Program-dependent release is at least twice as slow after a sustained
         const mesh_dsp::Ballistics ballistics = mesh_dsp::ballisticsFor(timeConstant);
         REQUIRE(ballistics.sustainedReleaseMs > ballistics.releaseMs);
 
-        const Times shortBurst = measure(ballistics, 48000.0, 50.0);
-        const Times sustained = measure(ballistics, 48000.0, 2000.0);
+        const Times shortBurst = measure(ballistics, 48000.0, 50.0, 12.0f);
+        const Times sustained = measure(ballistics, 48000.0, 2000.0, 12.0f);
         REQUIRE(shortBurst.valid);
         REQUIRE(sustained.valid);
         INFO("TC " << static_cast<int>(timeConstant) << " short " << shortBurst.releaseMs

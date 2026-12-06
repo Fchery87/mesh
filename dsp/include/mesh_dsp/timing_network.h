@@ -26,10 +26,12 @@ struct Ballistics {
 // same from 44.1 to 192 kHz. No allocation, no transcendentals in process().
 //
 // Two-capacitor mode: the fast capacitor holds the gain reduction, while a
-// slow history capacitor integrates the same target. Sustained reduction
-// raises the history, which lengthens the fast capacitor's release toward the
-// ballistics' sustained ceiling. A short burst barely charges the history and
-// releases at the base rate; a multi-second burst releases far slower.
+// slow history capacitor integrates a normalized activity signal (target /
+// 12 dB, clamped to 1) so the program detector is depth-independent. The
+// squared history lengthens the fast capacitor's release from the base rate up
+// to the ballistics' sustained ceiling. A 50 ms burst barely charges the
+// history and releases at the base rate; a multi-second burst approaches the
+// ceiling. The 12 dB reference is the spec's PDR acceptance depth.
 class TimingNetwork {
 public:
     void prepare(double sampleRate, const Ballistics& ballistics) noexcept;
@@ -60,7 +62,9 @@ private:
     float sampleRate_ = 48000.0f;
     float baseReleaseTau_ = 0.3f;
     float maxReleaseTau_ = 0.3f;
-    float programGain_ = 0.0f;
+    // Extra release range at full program history, as a multiple of the base
+    // tau: (ceiling / base) - 1. Multiplied by the squared, normalized history.
+    float programExtra_ = 0.0f;
     float last_ = 0.0f;
 };
 

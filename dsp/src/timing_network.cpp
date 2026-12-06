@@ -8,6 +8,16 @@ namespace {
 
 constexpr float kLn9 = 2.1972245773362196f; // 10-90% of a one-pole step
 
+// Program history reference depth from the spec's PDR acceptance criterion
+// ("a 2 s sustained burst at 12 dB GR"). The history capacitor integrates
+// target / kProgramReferenceDb so it measures sustained activity rather than
+// absolute depth, which keeps the mapping independent of the operating point.
+constexpr float kProgramReferenceDb = 12.0f;
+
+// Time constant of the program-history capacitor. Independent of the RC row so
+// a "sustained" burst means the same wall-clock duration at every position.
+constexpr float kProgramHistoryTauMs = 2000.0f;
+
 // 10-90% of a one-pole is ln(9) time constants.
 float attackTauMs(float attackMs) noexcept {
     return std::max(attackMs, 1.0e-3f) / kLn9;
@@ -102,16 +112,18 @@ void TimingNetwork::prepare(double sampleRate, const Ballistics& ballistics) noe
 
     programDependent_ = (maxReleaseTau_ > (baseReleaseTau_ * 1.05f));
     if (programDependent_) {
-        // The history capacitor charges over the sustained ceiling time.
-        setCoefficients(history_.attackA, history_.attackB, maxReleaseTau_, sampleRate_);
+        // The history capacitor charges over a fixed 2 s program time constant,
+        // and discharges over the row's ceiling so program history persists
+        // through the recovery it is lengthening.
+        const float historyAttackTau = kProgramHistoryTauMs * 1.0e-3f;
+        setCoefficients(history_.attackA, history_.attackB, historyAttackTau, sampleRate_);
         setCoefficients(history_.releaseA, history_.releaseB, maxReleaseTau_, sampleRate_);
-        // Tuned so a 2 s sustained burst reaches the ceiling; the cap below
-        // keeps longer program from exceeding the spec's "up to" value.
-        const float historyAfter2s = 1.0f - std::exp(-2.0f / maxReleaseTau_);
-        programGain_ =
-            ((maxReleaseTau_ / baseReleaseTau_) - 1.0f) / std::max(historyAfter2s, 1.0e-4f);
+        // Full history reaches the row's "up to" ceiling; the release ratio is
+        // 1 + programExtra * history^2 so a short burst contributes almost
+        // nothing while a 2 s burst clears the spec's 2x minimum.
+        programExtra_ = (maxReleaseTau_ / baseReleaseTau_) - 1.0f;
     } else {
-        programGain_ = 0.0f;
+        programExtra_ = 0.0f;
     }
     reset();
 }
@@ -130,9 +142,12 @@ float TimingNetwork::process(float target) noexcept {
         return last_;
     }
 
-    history_.process(clamped);
+    // Track normalized compression activity, not absolute dB, so the program
+    // detector behaves the same at any operating depth.
+    history_.process(std::clamp(clamped / kProgramReferenceDb, 0.0f, 1.0f));
+    const float history = std::clamp(history_.state, 0.0f, 1.0f);
     const float releaseTau =
-        std::min(baseReleaseTau_ * (1.0f + (programGain_ * history_.state)), maxReleaseTau_);
+        std::min(baseReleaseTau_ * (1.0f + (programExtra_ * history * history)), maxReleaseTau_);
     setCoefficients(fast_.releaseA, fast_.releaseB, releaseTau, sampleRate_);
     last_ = fast_.process(clamped);
     return last_;
