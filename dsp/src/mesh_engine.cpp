@@ -36,7 +36,15 @@ void MeshEngine::setGainCell(IGainCell* gainCell) noexcept {
     gainCell_ = gainCell;
     if ((gainCell_ != nullptr) && prepared_) {
         gainCell_->prepare(sampleRate_, maxBlockSize_);
+        gainCell_->setParams(params_);
         gainCell_->reset();
+    }
+}
+
+void MeshEngine::setParams(const EngineParams& params) noexcept {
+    params_ = params;
+    if (gainCell_ != nullptr) {
+        gainCell_->setParams(params_);
     }
 }
 

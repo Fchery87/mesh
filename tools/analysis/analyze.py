@@ -290,7 +290,7 @@ def measure_step_timing(
         "--rate", str(rate),
     )
     dry = renderer.render("step_dry", *base)
-    wet_args = (*base, "--test-cell", test_cell) if test_cell else base
+    wet_args = (*base, "--cell", test_cell) if test_cell else base
     wet = renderer.render("step_wet", *wet_args)
 
     # Gain is the ratio of wet to dry, NOT a difference of envelopes: the input
@@ -482,18 +482,7 @@ def measure_frequency_response(
     )
 
 
-def measure_thd(renderer: Renderer, outdir: Path, rate: int, has_gain_reduction: bool) -> Metric:
-    fundamental_hz = 1000.0
-    level_dbfs = -12.0
-    samples = renderer.render(
-        "thd",
-        "--signal", "sine",
-        "--db", str(level_dbfs),
-        "--freq", str(fundamental_hz),
-        "--seconds", "1.0",
-        "--rate", str(rate),
-    )
-    signal = mono(samples)[int(0.1 * rate) :]
+def _thd_percent(signal: np.ndarray, rate: int, fundamental_hz: float = 1000.0) -> tuple[float, list[float], list[float]]:
     window = windows.blackmanharris(min(signal.size, int(0.5 * rate)))
     segment = signal[: window.size] * window
     magnitudes = 2.0 * np.abs(np.fft.rfft(segment)) / float(np.sum(window))
@@ -512,33 +501,104 @@ def measure_thd(renderer: Renderer, outdir: Path, rate: int, has_gain_reduction:
         harmonic_frequencies.append(target)
 
     total = math.sqrt(sum(value * value for value in harmonic_amplitudes))
-    thd_percent = 100.0 * total / fundamental if fundamental > 0.0 else 0.0
+    percent = 100.0 * total / fundamental if fundamental > 0.0 else 0.0
+    return percent, harmonic_amplitudes, harmonic_frequencies
+
+
+def measure_thd(
+    renderer: Renderer,
+    outdir: Path,
+    rate: int,
+    has_gain_reduction: bool,
+    has_static_reduction: bool,
+) -> Metric:
+    fundamental_hz = 1000.0
+    level_dbfs = -6.0
+    common = (
+        "--signal", "sine",
+        "--db", str(level_dbfs),
+        "--freq", str(fundamental_hz),
+        "--seconds", "1.0",
+        "--rate", str(rate),
+    )
 
     figure, axis = plt.subplots(figsize=(7.2, 4.2))
-    axis.semilogx(bins[1:], [amplitude_to_db(value) for value in magnitudes[1:]], color="#1f77b4")
-    for frequency in harmonic_frequencies[:4]:
-        axis.axvline(frequency, color="#ff7f0e", linestyle=":", alpha=0.6)
+
+    if not has_static_reduction:
+        samples = renderer.render("thd", *common)
+        signal = mono(samples)[int(0.1 * rate) :]
+        thd_percent, _, harmonic_frequencies = _thd_percent(signal, rate, fundamental_hz)
+        window = windows.blackmanharris(min(signal.size, int(0.5 * rate)))
+        magnitudes = 2.0 * np.abs(np.fft.rfft(signal[: window.size] * window)) / float(np.sum(window))
+        bins = np.fft.rfftfreq(window.size, d=1.0 / rate)
+        axis.semilogx(bins[1:], [amplitude_to_db(v) for v in magnitudes[1:]], color="#1f77b4")
+        for frequency in harmonic_frequencies[:4]:
+            axis.axvline(frequency, color="#ff7f0e", linestyle=":", alpha=0.5)
+        axis.set_xlabel("Frequency (Hz)")
+        axis.set_ylabel("Amplitude (dBFS)")
+        axis.set_title(f"THD spectrum @ {level_dbfs:.0f} dBFS, 1 kHz")
+        axis.set_xlim(20, 20000)
+        axis.set_ylim(-160, 5)
+        axis.grid(True, which="both", alpha=0.3)
+        plot = save_figure(figure, outdir, "thd_spectrum.png")
+        return Metric(
+            name="THD spectrum",
+            status="info" if has_gain_reduction else "baseline",
+            value=finite(thd_percent),
+            unit="% THD",
+            detail=(
+                "no gain reduction, no valve: THD is not yet a property of this path"
+                if not has_gain_reduction
+                else "reported for inspection; the rig cannot yet set gain reduction"
+            ),
+            threshold="",
+            plot=plot,
+            extra={"thd_percent": thd_percent},
+        )
+
+    results: list[tuple[float, float]] = []
+    for reduction in (2.0, 6.0, 15.0):
+        samples = renderer.render(
+            f"thd_{reduction:g}",
+            *common,
+            "--cell", "varmu",
+            "--reduction-db", str(reduction),
+        )
+        signal = mono(samples)[int(0.1 * rate) :]
+        thd_percent, _, harmonic_frequencies = _thd_percent(signal, rate, fundamental_hz)
+        results.append((reduction, thd_percent))
+
+        window = windows.blackmanharris(min(signal.size, int(0.5 * rate)))
+        magnitudes = 2.0 * np.abs(np.fft.rfft(signal[: window.size] * window)) / float(np.sum(window))
+        bins = np.fft.rfftfreq(window.size, d=1.0 / rate)
+        axis.semilogx(
+            bins[1:],
+            [amplitude_to_db(v) for v in magnitudes[1:]],
+            linewidth=0.8,
+            label=f"{reduction:g} dB GR",
+        )
+
+    monotonic = all(results[index][1] < results[index + 1][1] for index in range(len(results) - 1))
+    audible = all(value > 0.1 for _, value in results)
     axis.set_xlabel("Frequency (Hz)")
     axis.set_ylabel("Amplitude (dBFS)")
-    axis.set_title(f"THD spectrum @ {level_dbfs:.0f} dBFS, 1 kHz")
+    axis.set_title("THD spectrum at 2/6/15 dB gain reduction, 1 kHz")
     axis.set_xlim(20, 20000)
     axis.set_ylim(-160, 5)
     axis.grid(True, which="both", alpha=0.3)
+    axis.legend(loc="upper right")
     plot = save_figure(figure, outdir, "thd_spectrum.png")
 
+    detail = ", ".join(f"{gr:g} dB -> {thd:.2f}%" for gr, thd in results)
     return Metric(
         name="THD spectrum",
-        status="info" if has_gain_reduction else "baseline",
-        value=finite(thd_percent),
-        unit="% THD",
-        detail=(
-            "no gain reduction, no valve: THD is not yet a property of this path"
-            if not has_gain_reduction
-            else "reported for inspection; the 2/6/15 dB GR monotonicity check lands with ticket 02"
-        ),
-        threshold="",
+        status="ok" if (monotonic and audible) else "fail",
+        value=finite(results[-1][1]),
+        unit="% THD at 15 dB GR",
+        detail=f"THD rises with gain reduction: {detail}",
+        threshold="strictly increasing at 2/6/15 dB GR",
         plot=plot,
-        extra={"harmonic_frequencies_hz": harmonic_frequencies, "thd_percent": thd_percent},
+        extra={"thd_by_reduction": [{"gr_db": gr, "thd_percent": thd} for gr, thd in results]},
     )
 
 
@@ -881,18 +941,22 @@ def main(argv: list[str] | None = None) -> int:
         )
         capabilities = {
             "gain reduction (threshold)": renderer.flag_has_effect(("--threshold", "10"), probe),
+            "static gain reduction (cell)": renderer.flag_has_effect(
+                ("--cell", "varmu", "--reduction-db", "15"), probe
+            ),
             "parallel mix": renderer.flag_has_effect(("--mix", "0"), probe),
             "delta": renderer.flag_has_effect(("--delta",), probe),
             "oversampling": renderer.flag_has_effect(("--oversampling", "8"), probe),
             "THD/color": renderer.flag_has_effect(("--thd", "2"), probe),
         }
         has_gain_reduction = capabilities["gain reduction (threshold)"]
+        has_static_reduction = capabilities["static gain reduction (cell)"]
 
         metrics = [
             measure_static_gr(renderer, outdir, args.rate),
             measure_step_timing(renderer, outdir, args.rate, has_gain_reduction),
             measure_frequency_response(renderer, outdir, args.rate, args.quick),
-            measure_thd(renderer, outdir, args.rate, has_gain_reduction),
+            measure_thd(renderer, outdir, args.rate, has_gain_reduction, has_static_reduction),
             measure_aliasing(renderer, outdir, args.rate, capabilities["oversampling"]),
             measure_parallel_ripple(renderer, outdir, args.rate, capabilities["parallel mix"]),
             measure_delta_null(renderer, outdir, args.rate, capabilities["delta"]),

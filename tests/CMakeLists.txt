@@ -21,6 +21,7 @@ add_executable(mesh_dsp_tests
     dsp/sanitize_tests.cpp
     dsp/pipeline_tests.cpp
     dsp/wav_io_tests.cpp
+    dsp/var_mu_tests.cpp
 )
 target_link_libraries(mesh_dsp_tests PRIVATE mesh_dsp mesh_render_core mesh_doctest)
 
@@ -39,6 +40,9 @@ add_test(NAME mesh_render_smoke_44k1
 )
 add_test(NAME mesh_render_smoke_sweep_44k1
     COMMAND mesh_render --signal sweep --rate 44100 --out "${CMAKE_CURRENT_BINARY_DIR}/smoke_sweep_44k1.wav" --seconds 0.05
+)
+add_test(NAME mesh_render_varmu_smoke
+    COMMAND mesh_render --signal sine --cell varmu --reduction-db 6 --out "${CMAKE_CURRENT_BINARY_DIR}/smoke_varmu.wav" --seconds 0.05
 )
 
 # Unhappy paths must fail with the documented code and message, not just any

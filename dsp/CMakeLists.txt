@@ -1,6 +1,8 @@
 add_library(mesh_dsp STATIC
     src/ftz.cpp
+    src/koren_curve.cpp
     src/mesh_engine.cpp
+    src/var_mu_cell.cpp
 )
 
 target_include_directories(mesh_dsp PUBLIC include)

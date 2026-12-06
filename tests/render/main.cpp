@@ -10,6 +10,7 @@
 #include "audio_buffer.h"
 #include "mesh_dsp/mesh_engine.h"
 #include "mesh_dsp/params.h"
+#include "mesh_dsp/var_mu_cell.h"
 #include "pipeline.h"
 #include "reference_cell.h"
 #include "signal_gen.h"
@@ -30,7 +31,11 @@ struct Options {
     mesh_dsp::EngineParams engineParams{};
     std::string outputPath;
     std::string inputPath;
-    std::string testCell;
+    std::string cell;
+    float reductionDb = 0.0f;
+    float controlVolts = 0.0f;
+    bool reductionSpecified = false;
+    bool controlSpecified = false;
     bool signalSpecified = false;
     bool signalShapeSpecified = false;
     bool engineParametersSpecified = false;
@@ -69,6 +74,7 @@ void printUsage() {
               << "  --attack <0..1>      VAR attack knob\n"
               << "  --release <0..1>     VAR release knob\n"
               << "  --mix <0..1>         Dry/wet blend\n"
+              << "  --balance <-1..1>    Push-pull balance trim\n"
               << "  --thd <0..2>         THD/Color, 1 = 100%\n"
               << "  --link <0..1>        Detector Link\n"
               << "  --calibration <dbfs> Calibration reference, -24..-10\n"
@@ -83,7 +89,9 @@ void printUsage() {
               << "  --bypass             True Bypass\n"
               << "\n"
               << "Validation:\n"
-              << "  --test-cell <rc1>    Install the reference gain cell (analysis self-test)\n"
+              << "  --cell <none|rc1|varmu>  Gain cell for measurement (default none)\n"
+              << "  --reduction-db <0..30>   Static operating point for the varmu cell\n"
+              << "  --control <0..40>        Raw control voltage for the varmu cell\n"
               << "\n"
               << "Exit codes: 0 ok, 2 usage error, 3 I/O error\n";
 }
@@ -269,16 +277,26 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
                 return false;
             }
             options.signalSpecified = true;
-        } else if (arg == "--test-cell") {
+        } else if (arg == "--cell") {
             std::string text;
-            if (!takeValue("--test-cell", text)) {
+            if (!takeValue("--cell", text)) {
                 return false;
             }
-            if ((text != "none") && (text != "rc1")) {
-                error = "--test-cell must be none or rc1";
+            if ((text != "none") && (text != "rc1") && (text != "varmu")) {
+                error = "--cell must be none, rc1, or varmu";
                 return false;
             }
-            options.testCell = (text == "none") ? std::string() : text;
+            options.cell = (text == "none") ? std::string() : text;
+        } else if (arg == "--reduction-db") {
+            if (!takeFloat("--reduction-db", options.reductionDb)) {
+                return false;
+            }
+            options.reductionSpecified = true;
+        } else if (arg == "--control") {
+            if (!takeFloat("--control", options.controlVolts)) {
+                return false;
+            }
+            options.controlSpecified = true;
         } else if (arg == "--rate") {
             if (!takeInt("--rate", options.spec.sampleRate)) {
                 return false;
@@ -379,6 +397,11 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
             options.engineParametersSpecified = true;
         } else if (arg == "--mix") {
             if (!takeFloat("--mix", options.engineParams.global.mix)) {
+                return false;
+            }
+            options.engineParametersSpecified = true;
+        } else if (arg == "--balance") {
+            if (!takeFloat("--balance", options.engineParams.global.balance)) {
                 return false;
             }
             options.engineParametersSpecified = true;
@@ -520,6 +543,18 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
         error = "--burst-ms must be zero or positive";
         return false;
     }
+    if (!inRange(options.reductionDb, 0.0, 30.0)) {
+        error = "--reduction-db must be between 0 and 30";
+        return false;
+    }
+    if (!inRange(options.controlVolts, 0.0, 40.0)) {
+        error = "--control must be between 0 and 40 volts";
+        return false;
+    }
+    if ((options.reductionSpecified || options.controlSpecified) && (options.cell != "varmu")) {
+        error = "--reduction-db and --control require --cell varmu";
+        return false;
+    }
     if ((options.spec.burstMs > 0.0) && (options.spec.burstMs > options.spec.seconds * 1000.0)) {
         error = "--burst-ms cannot exceed --seconds";
         return false;
@@ -572,6 +607,10 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
     }
     if (!inRange(global.mix, 0.0, 1.0)) {
         error = "--mix must be between 0 and 1";
+        return false;
+    }
+    if (!inRange(global.balance, -1.0, 1.0)) {
+        error = "--balance must be between -1 and 1";
         return false;
     }
     if (!inRange(global.thdColor, 0.0, 2.0)) {
@@ -627,8 +666,18 @@ int runRender(const Options& options, std::string& error) {
     engine.setParams(options.engineParams);
 
     mesh_render::ReferenceGainCell referenceCell;
-    if (options.testCell == "rc1") {
+    mesh_dsp::VarMuCell varMuCell;
+    if (options.cell == "rc1") {
         engine.setGainCell(&referenceCell);
+    } else if (options.cell == "varmu") {
+        engine.setGainCell(&varMuCell);
+        // Reset() clears the control voltage, so apply it after installation.
+        if (options.reductionSpecified) {
+            varMuCell.setControlVoltage(
+                varMuCell.controlVoltageForReductionDb(options.reductionDb));
+        } else if (options.controlSpecified) {
+            varMuCell.setControlVoltage(options.controlVolts);
+        }
     }
 
     mesh_render::processInterleaved(audio, engine, kBlockSize);

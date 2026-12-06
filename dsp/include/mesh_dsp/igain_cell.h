@@ -1,5 +1,7 @@
 #pragma once
 
+#include "mesh_dsp/params.h"
+
 namespace mesh_dsp {
 
 // One stereo-pair block handed to a gain cell.
@@ -39,6 +41,10 @@ public:
 
     // Returns every state variable and timing capacitor to rest.
     virtual void reset() noexcept = 0;
+
+    // Called off the audio thread whenever the parameter tree changes. Cells
+    // that do not use parameters keep the default no-op.
+    virtual void setParams(const EngineParams& /*params*/) noexcept {}
 
     // Audio thread. Processes `block.numSamples` frames in place.
     virtual void process(GainCellBlock& block) noexcept = 0;
