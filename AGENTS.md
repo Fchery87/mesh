@@ -45,7 +45,7 @@ Note: `cmake`, `ninja`, `cl`, and `clang-format` live inside Visual Studio 2022 
 | Build (debug) | `scripts\cmake-vs.cmd --build --preset debug` (verified) |
 | Build (release) | `scripts\cmake-vs.cmd --build --preset release` (verified) |
 | Configure + build + test | `scripts\cmake-vs.cmd --workflow --preset release` (verified; also `debug`) |
-| Test (all) | `scripts\ctest-vs.cmd --preset debug` (verified; 6/6 pass in debug and release) |
+| Test (all) | `scripts\ctest-vs.cmd --preset debug` (verified; 8/8 pass in debug and release) |
 | Test (one) | `scripts\ctest-vs.cmd --preset release -R mesh_dsp_tests` (verified) |
 | Analysis suite | `uv run --project tools/analysis --locked python tools/analysis/analyze.py --outdir build/analysis` (verified; writes `report.md`, `report.json`, 7 PNGs) |
 | Run the render CLI | `build\release\tests\mesh_render.exe --signal sine --out build\sine.wav` (verified) |

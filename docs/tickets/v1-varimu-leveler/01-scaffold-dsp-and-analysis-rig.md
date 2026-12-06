@@ -22,7 +22,7 @@ Establish the build, test, and measurement foundation so every subsequent DSP an
 
 ## Evidence (2026-12-05)
 
-- Debug and Release: `scripts\cmake-vs.cmd --workflow --preset <debug|release>` -> configure + build with `/W4 /WX /permissive- /fp:precise`, 6/6 CTest tests pass in both.
+- Debug and Release: `scripts\cmake-vs.cmd --workflow --preset <debug|release>` -> configure + build with `/W4 /WX /permissive- /fp:precise`, 8/8 CTest tests pass in both.
 - `mesh_dsp_tests`: 13 cases / 1179 assertions cover bit-exact stereo and mono passthrough, null/zero-size safety, the installed-gain-cell seam (including mono dual-mono and detector-link forwarding), FTZ+DAZ enable/restore, subnormal-result flushing, and NaN/Inf/subnormal sanitation.
 - `mesh_dsp_no_juce` CTest fails the suite if any `dsp/` source mentions JUCE.
 - `mesh_render`: sine, step, sweep, pink, silence, and `--in <wav>` renders verified; corrupt WAV -> exit 3, missing WAV -> exit 3, out-of-range `--rate` -> exit 2, unknown signal -> exit 2.

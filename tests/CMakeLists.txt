@@ -24,6 +24,14 @@ add_test(NAME mesh_render_smoke
     COMMAND mesh_render --signal sine --out "${CMAKE_CURRENT_BINARY_DIR}/smoke_sine.wav" --seconds 0.05
 )
 
+# 44.1 kHz is an explicit spec target; its Nyquist is below the default sweep end.
+add_test(NAME mesh_render_smoke_44k1
+    COMMAND mesh_render --signal sine --rate 44100 --out "${CMAKE_CURRENT_BINARY_DIR}/smoke_sine_44k1.wav" --seconds 0.05
+)
+add_test(NAME mesh_render_smoke_sweep_44k1
+    COMMAND mesh_render --signal sweep --rate 44100 --out "${CMAKE_CURRENT_BINARY_DIR}/smoke_sweep_44k1.wav" --seconds 0.05
+)
+
 # Unhappy paths must fail loudly with a non-zero exit instead of crashing.
 add_test(NAME mesh_render_rejects_unknown_signal
     COMMAND mesh_render --signal nope --out "${CMAKE_CURRENT_BINARY_DIR}/unused.wav"

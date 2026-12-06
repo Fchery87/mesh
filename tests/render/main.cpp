@@ -295,15 +295,21 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
         error = "--db must be between -120 and 0 dBFS";
         return false;
     }
-    if (!inRange(options.spec.frequencyHz, 1.0, 0.45 * options.spec.sampleRate)) {
-        error = "--freq must be between 1 Hz and 45% of the sample rate";
+    // Only validate the parameters the selected signal actually uses, and allow
+    // up to 47.5% of the rate, which is where the generator clamps (95% of Nyquist).
+    const double nyquistLimit = 0.475 * static_cast<double>(options.spec.sampleRate);
+    const bool pitched = (options.spec.kind == mesh_render::SignalKind::Sine) ||
+                         (options.spec.kind == mesh_render::SignalKind::Step);
+    if (pitched && !inRange(options.spec.frequencyHz, 1.0, nyquistLimit)) {
+        error = "--freq must be between 1 Hz and 47.5% of the sample rate";
         return false;
     }
-    if (!inRange(options.spec.sweepStartHz, 1.0, 0.45 * options.spec.sampleRate) ||
-        !inRange(options.spec.sweepEndHz, options.spec.sweepStartHz,
-                 0.45 * options.spec.sampleRate)) {
-        error = "--sweep-start/--sweep-end must satisfy 1 Hz <= start <= end <= 45% of rate";
-        return false;
+    if (options.spec.kind == mesh_render::SignalKind::Sweep) {
+        if (!inRange(options.spec.sweepStartHz, 1.0, nyquistLimit) ||
+            !inRange(options.spec.sweepEndHz, options.spec.sweepStartHz, nyquistLimit)) {
+            error = "--sweep-start/--sweep-end must satisfy 1 Hz <= start <= end <= 47.5% of rate";
+            return false;
+        }
     }
     if (!inRange(options.spec.burstMs, 0.0, 600000.0)) {
         error = "--burst-ms must be zero or positive";
