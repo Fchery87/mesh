@@ -30,7 +30,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import soundfile as sf  # noqa: E402
-from scipy.signal import hilbert, windows  # noqa: E402
+from scipy.signal import correlate, hilbert, windows  # noqa: E402
 
 DB_FLOOR = -200.0
 SILENCE_FLOOR_DBFS = -120.0
@@ -231,17 +231,35 @@ def measure_static_gr(renderer: Renderer, outdir: Path, rate: int) -> Metric:
 
     max_reduction = max(abs(value) for value in reductions)
     baseline = max_reduction < 0.05
+    # A real static curve must be monotonic in input level and must not be a
+    # constant-output or absurdly large attenuator pretending to be a compressor.
+    monotonic = all(
+        reductions[index + 1] >= reductions[index] - 0.5 for index in range(len(reductions) - 1)
+    )
+    output_variation = max(output_levels) - min(output_levels)
+    plausible = (max_reduction <= 40.0) and (output_variation > 0.5)
+    if baseline:
+        status = "baseline"
+        detail = (
+            "passthrough engine: output equals input, so gain reduction is zero by construction"
+        )
+    elif monotonic and plausible:
+        status = "ok"
+        detail = "static curve captured; monotonic in input level"
+    else:
+        status = "fail"
+        detail = (
+            f"implausible static curve: monotonic={monotonic}, "
+            f"output variation {output_variation:.1f} dB, max GR {max_reduction:.1f} dB"
+        )
+
     return Metric(
         name="Static GR curve",
-        status="baseline" if baseline else "ok",
+        status=status,
         value=finite(max_reduction),
         unit="dB max GR",
-        detail=(
-            "passthrough engine: output equals input, so gain reduction is zero by construction"
-            if baseline
-            else "static curve captured"
-        ),
-        threshold="GR > 0 dB required",
+        detail=detail,
+        threshold="0 < GR <= 40 dB, monotonic in input level",
         plot=plot,
         extra={
             "input_dbfs_rms": input_levels,
@@ -252,7 +270,9 @@ def measure_static_gr(renderer: Renderer, outdir: Path, rate: int) -> Metric:
     )
 
 
-def measure_step_timing(renderer: Renderer, outdir: Path, rate: int, has_gain_reduction: bool) -> Metric:
+def measure_step_timing(
+    renderer: Renderer, outdir: Path, rate: int, has_gain_reduction: bool, test_cell: str | None = None
+) -> Metric:
     # A 10 kHz carrier resolves the 0.1-0.9 ms attack targets; a 1 kHz carrier
     # cannot (its envelope period is 1 ms).
     carrier_hz = 10000.0
@@ -261,8 +281,7 @@ def measure_step_timing(renderer: Renderer, outdir: Path, rate: int, has_gain_re
     tail_seconds = 1.5
     seconds = burst_ms / 1000.0 + tail_seconds
 
-    samples = renderer.render(
-        "step",
+    base = (
         "--signal", "step",
         "--db", str(level_dbfs),
         "--freq", str(carrier_hz),
@@ -270,44 +289,40 @@ def measure_step_timing(renderer: Renderer, outdir: Path, rate: int, has_gain_re
         "--seconds", str(seconds),
         "--rate", str(rate),
     )
-    signal = mono(samples)
-    envelope = envelope_db(signal)
-    time_axis = np.arange(signal.size) / float(rate)
+    dry = renderer.render("step_dry", *base)
+    wet_args = (*base, "--test-cell", test_cell) if test_cell else base
+    wet = renderer.render("step_wet", *wet_args)
 
-    frames = signal.size
+    # Gain is the ratio of wet to dry, NOT a difference of envelopes: the input
+    # itself steps 60 dB, and an envelope difference across that step reads the
+    # step's own ringing as gain movement.
+    gain_reduction = _gain_reduction_db(wet, dry)
+    time_axis = np.arange(gain_reduction.size) / float(rate)
+
+    frames = gain_reduction.size
     burst_frames = min(int(burst_ms * rate / 1000.0), frames)
     rise = (frames - burst_frames) // 2
     fall = rise + burst_frames
 
-    # The Hilbert envelope is a peak-amplitude envelope, so compare it against
-    # the input's peak level, not its RMS.
-    input_peak_db = level_dbfs
-    low_peak_db = level_dbfs - 60.0
-    step_db = np.full(frames, low_peak_db, dtype=np.float64)
-    step_db[rise:fall] = input_peak_db
-    gain_reduction = step_db - envelope
-
-    attack_ms: float | None = None
-    release_ms: float | None = None
     steady_gr = 0.0
-    if frames > (fall - rise):
-        plateau = gain_reduction[rise + int(0.05 * rate) : max(rise, fall - int(0.05 * rate))]
-        if plateau.size:
-            steady_gr = float(np.median(plateau))
+    plateau = gain_reduction[rise + int(0.05 * rate) : max(rise, fall - int(0.05 * rate))]
+    if plateau.size:
+        steady_gr = float(np.median(plateau))
 
     baseline = (not has_gain_reduction) or (steady_gr < 0.05)
+    attack_ms: float | None = None
+    release_ms: float | None = None
     if not baseline:
         attack_ms = _attack_ms(gain_reduction, rise, steady_gr, rate)
         release_ms = _release_ms(gain_reduction, fall, steady_gr, rate)
 
     figure, axis = plt.subplots(figsize=(7.2, 4.2))
-    axis.plot(time_axis, envelope, color="#1f77b4", linewidth=0.8, label="output envelope")
-    axis.plot(time_axis, step_db, "--", color="#999999", label="input envelope")
+    axis.plot(time_axis, gain_reduction, color="#1f77b4", linewidth=0.8, label="gain reduction")
     axis.set_xlabel("Time (s)")
-    axis.set_ylabel("Level (dBFS peak)")
-    axis.set_title(f"Step response envelope (10 kHz carrier, {burst_ms:.0f} ms burst)")
+    axis.set_ylabel("Gain reduction (dB)")
+    axis.set_title(f"Step response (10 kHz carrier, {burst_ms:.0f} ms burst)")
     axis.grid(True, alpha=0.3)
-    axis.legend(loc="lower right")
+    axis.legend(loc="upper right")
     plot = save_figure(figure, outdir, "step_response.png")
 
     target_attack, target_release = STEP_TARGETS["RC1"]
@@ -323,7 +338,9 @@ def measure_step_timing(renderer: Renderer, outdir: Path, rate: int, has_gain_re
             extra={"steady_gr_db": steady_gr, "attack_ms": None, "release_ms": None},
         )
 
-    attack_ok = attack_ms is not None and abs(attack_ms - target_attack) <= STEP_TOLERANCE * target_attack
+    attack_ok = (
+        attack_ms is not None and abs(attack_ms - target_attack) <= STEP_TOLERANCE * target_attack
+    )
     release_target_ms = target_release * 1000.0
     release_ok = (
         release_ms is not None
@@ -339,6 +356,55 @@ def measure_step_timing(renderer: Renderer, outdir: Path, rate: int, has_gain_re
         plot=plot,
         extra={"steady_gr_db": steady_gr, "attack_ms": attack_ms, "release_ms": release_ms},
     )
+
+
+def _estimate_lag(wet: np.ndarray, dry: np.ndarray) -> int:
+    left = mono(wet)
+    right = mono(dry)
+    length = min(left.size, right.size)
+    if length == 0:
+        return 0
+    correlation = correlate(left[:length], right[:length], mode="full", method="fft")
+    return int(np.argmax(np.abs(correlation))) - (length - 1)
+
+
+def _shift(signal: np.ndarray, lag: int) -> np.ndarray:
+    if lag == 0:
+        return signal
+    shifted = np.zeros_like(signal)
+    if lag > 0:
+        shifted[lag:] = signal[:-lag]
+    elif -lag < signal.size:
+        shifted[:lag] = signal[-lag:]
+    return shifted
+
+
+def _gain_reduction_db(wet: np.ndarray, dry: np.ndarray) -> np.ndarray:
+    """Per-sample gain reduction in dB, from the wet/dry ratio.
+
+    Aligns any reported latency first, then samples the ratio only where the
+    input is away from a zero crossing. A memoryless or slowly varying gain
+    cancels cleanly this way; an envelope difference does not.
+    """
+    lag = _estimate_lag(wet, dry)
+    wet_mono = _shift(mono(wet), lag)
+    dry_mono = mono(dry)
+    length = min(wet_mono.size, dry_mono.size)
+    wet_mono = wet_mono[:length]
+    dry_mono = dry_mono[:length]
+
+    magnitude = np.abs(dry_mono)
+    peak = float(np.max(magnitude)) if magnitude.size else 0.0
+    if peak <= 0.0:
+        raise AnalysisError("step render is silent")
+    floor = max(1.0e-12, 1.0e-4 * peak)
+    valid = np.flatnonzero(magnitude > floor)
+    if valid.size < 2:
+        raise AnalysisError("step render has no usable input samples")
+
+    ratio = np.abs(wet_mono[valid]) / magnitude[valid]
+    gain = np.interp(np.arange(length, dtype=np.float64), valid, ratio)
+    return -20.0 * np.log10(np.maximum(gain, 1.0e-12))
 
 
 def _attack_ms(gain_reduction: np.ndarray, rise: int, steady_gr: float, rate: int) -> float | None:
@@ -462,15 +528,15 @@ def measure_thd(renderer: Renderer, outdir: Path, rate: int, has_gain_reduction:
 
     return Metric(
         name="THD spectrum",
-        status="baseline" if not has_gain_reduction else "ok",
+        status="info" if has_gain_reduction else "baseline",
         value=finite(thd_percent),
         unit="% THD",
         detail=(
             "no gain reduction, no valve: THD is not yet a property of this path"
             if not has_gain_reduction
-            else "harmonics 2..10 relative to the 1 kHz fundamental"
+            else "reported for inspection; the 2/6/15 dB GR monotonicity check lands with ticket 02"
         ),
-        threshold="THD must rise monotonically at 2/6/15 dB GR",
+        threshold="",
         plot=plot,
         extra={"harmonic_frequencies_hz": harmonic_frequencies, "thd_percent": thd_percent},
     )
@@ -666,10 +732,10 @@ def measure_drop_in(renderer: Renderer, outdir: Path, path: Path) -> Metric:
 
     return Metric(
         name=f"Drop-in null: {path.name}",
-        status="ok",
+        status="info",
         value=finite(null_depth),
         unit="dB null vs source",
-        detail=f"{path.name} @ {rate} Hz, {source.shape[1]} channel(s)",
+        detail=f"informational: {path.name} @ {rate} Hz, {source.shape[1]} channel(s)",
         plot=plot,
     )
 
@@ -724,6 +790,7 @@ def write_report(metrics: list[Metric], outdir: Path, metadata: dict) -> None:
         lines.append(f"| {name} | {'yes' if honored else 'no'} |")
 
     baseline_count = sum(1 for metric in metrics if metric.status == "baseline")
+    info_count = sum(1 for metric in metrics if metric.status == "info")
     failed_count = sum(1 for metric in metrics if metric.status == "fail")
     lines.extend(
         [
@@ -732,7 +799,8 @@ def write_report(metrics: list[Metric], outdir: Path, metadata: dict) -> None:
             "",
             f"{baseline_count} metric(s) are marked **baseline**: the capability they test does "
             "not exist in the engine yet, so their values are measured and shown, not asserted. "
-            f"{failed_count} metric(s) failed their spec threshold.",
+            f"{info_count} are **info** (measured, no threshold by design, such as a drop-in "
+            f"comparison). {failed_count} metric(s) failed their spec threshold.",
             "",
             "A metric only reports `ok` when it has a spec threshold and passes it. A silent or "
             "dead render aborts the run instead of producing a green report.",

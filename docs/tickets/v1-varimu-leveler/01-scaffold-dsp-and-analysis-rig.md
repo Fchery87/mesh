@@ -22,14 +22,15 @@ Establish the build, test, and measurement foundation so every subsequent DSP an
 
 ## Evidence (2026-12-05)
 
-- Debug and Release: `scripts\cmake-vs.cmd --workflow --preset <debug|release>` -> configure + build with `/W4 /WX /permissive- /fp:precise`, 12/12 CTest tests pass in both.
+- Debug and Release: `scripts\cmake-vs.cmd --workflow --preset <debug|release>` -> configure + build with `/W4 /WX /permissive- /fp:precise`, 13/13 CTest tests pass in both.
 - `mesh_dsp_tests`: 25 cases / 3546 assertions cover bit-exact stereo and mono passthrough, null/zero-size safety, the installed-gain-cell seam (mono dual-mono, detector-link forwarding, FTZ active inside `process`, oversized blocks chunked), FPU state restore, FTZ+DAZ enable/restore, subnormal-result flushing, DAZ-proof NaN/Inf/subnormal sanitation, the interleaved-to-planar pipeline, and the WAV parser/writer (PCM16/24/float32/extensible round-trips, truncation, bad channels/rate/bit depth, non-frame-aligned data).
-- `mesh_dsp_no_juce` CTest fails the suite if any `dsp/` source includes a JUCE header or uses `juce::`.
-- `mesh_analysis_unit`: 8 Python tests cover dB helpers, envelope level, sub-millisecond attack resolution (0.2 ms measured within 0.05 ms), 63.2% release recovery, plus the guards that abort on a silent or non-finite render.
-- `mesh_render`: sine, step, sweep, pink, silence, and `--in <wav>` renders verified; exit codes asserted by CTest (2 for usage, 3 for I/O), including corrupt input and an oversized-render guard. Engine flags print a warning because the passthrough engine does not apply them yet.
+- `mesh_dsp_no_juce` CTest fails the suite if any `dsp/` source includes a JUCE header or uses `juce::`, while ignoring comments (both cases verified by hand).
+- `mesh_analysis_unit`: 8 Python tests cover dB helpers, envelope level, sub-millisecond attack resolution, 63.2% release recovery, and the guards that abort on silent or non-finite renders.
+- `mesh_analysis_selftest`: renders a step through the reference gain cell (`mesh_render --test-cell rc1`) and asserts the rig recovers its known trajectory: measured 0.208 ms attack, 300.04 ms release, 10.00 dB steady GR against the 0.2 ms / 0.3 s / 10 dB target.
+- `mesh_render`: sine, step, sweep, pink, silence, and `--in <wav>` renders verified; exit codes asserted by CTest (2 usage, 3 I/O), including corrupt input and an oversized-render guard. Engine flags print a warning because the passthrough engine does not apply them yet; signal-shaping flags warn when combined with `--in`; pink `--db` is an RMS level and is rejected above -12 dBFS where its crest factor would clip.
 - `analyze.py`: writes `report.md`, `report.json`, and 7 PNGs. It probes the renderer for each capability and reports 6 metrics as `baseline` because gain reduction, mix, delta and oversampling do not exist yet; only measurable metrics (`ok` with a spec threshold) are asserted. A silent renderer, a non-finite render, or an unwritable `--outdir` aborts with exit 1.
 - Dependencies vetted: numpy 2.4.6, scipy 1.17.1, matplotlib 3.11.2, soundfile 0.14.0 (all permissive, upstream repos); doctest v2.5.3 vendored (MIT, SHA256 pinned in `third_party/doctest/VENDORED.md`).
-- Independent review (of `2930e4f`) findings were resolved: interleaved/planar render corruption, metrics reporting `ok` without a measurable subsystem, 2 ms envelope resolution versus 0.1 ms attack targets, no FTZ at entry, ambiguous prepare-rate contract, silent no-op flags, crash-unsafe oversized I/O, `WILL_FAIL`-only CLI tests, and a JUCE guard that missed real includes.
+- Independent review (of `2930e4f`) findings were resolved: interleaved/planar render corruption, metrics reporting `ok` without a measurable subsystem, step timing measured by envelope difference across a 60 dB step (now a per-sample wet/dry gain ratio with latency alignment, validated end to end by the `--test-cell rc1` reference cell), no FTZ at entry, ambiguous prepare-rate contract, silent no-op flags, crash-unsafe oversized I/O, `WILL_FAIL`-only CLI tests, and a JUCE guard that missed real includes.
 
 
 ## Notes

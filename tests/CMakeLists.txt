@@ -7,6 +7,7 @@ target_include_directories(mesh_doctest SYSTEM INTERFACE "${PROJECT_SOURCE_DIR}/
 # interleaved->planar pipeline are regression-tested rather than trusted.
 add_library(mesh_render_core STATIC
     render/pipeline.cpp
+    render/reference_cell.cpp
     render/signal_gen.cpp
     render/wav_io.cpp
 )
@@ -82,6 +83,16 @@ if(MESH_UV_EXECUTABLE)
             --project "${PROJECT_SOURCE_DIR}/tools/analysis"
             --locked --group dev pytest -q
             "${PROJECT_SOURCE_DIR}/tools/analysis/tests"
+    )
+    # End-to-end check that the step metric recovers a known 0.2 ms / 0.3 s
+    # trajectory through the reference cell.
+    add_test(NAME mesh_analysis_selftest
+        COMMAND ${CMAKE_COMMAND} -E env
+            MESH_RENDERER=$<TARGET_FILE:mesh_render>
+            ${MESH_UV_EXECUTABLE} run
+            --project "${PROJECT_SOURCE_DIR}/tools/analysis"
+            --locked --group dev pytest -q
+            "${PROJECT_SOURCE_DIR}/tools/analysis/tests/test_step_selftest.py"
     )
 else()
     message(STATUS "uv not found; skipping mesh_analysis_unit CTest")

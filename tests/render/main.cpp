@@ -11,6 +11,7 @@
 #include "mesh_dsp/mesh_engine.h"
 #include "mesh_dsp/params.h"
 #include "pipeline.h"
+#include "reference_cell.h"
 #include "signal_gen.h"
 #include "wav_io.h"
 
@@ -29,8 +30,11 @@ struct Options {
     mesh_dsp::EngineParams engineParams{};
     std::string outputPath;
     std::string inputPath;
+    std::string testCell;
     bool signalSpecified = false;
+    bool signalShapeSpecified = false;
     bool engineParametersSpecified = false;
+    bool inputFlagsIgnored = false;
     bool help = false;
 };
 
@@ -77,6 +81,9 @@ void printUsage() {
               << "  --unit-seed <0..9999> Unit Seed\n"
               << "  --delta              Delta monitoring\n"
               << "  --bypass             True Bypass\n"
+              << "\n"
+              << "Validation:\n"
+              << "  --test-cell <rc1>    Install the reference gain cell (analysis self-test)\n"
               << "\n"
               << "Exit codes: 0 ok, 2 usage error, 3 I/O error\n";
 }
@@ -262,38 +269,56 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
                 return false;
             }
             options.signalSpecified = true;
+        } else if (arg == "--test-cell") {
+            std::string text;
+            if (!takeValue("--test-cell", text)) {
+                return false;
+            }
+            if ((text != "none") && (text != "rc1")) {
+                error = "--test-cell must be none or rc1";
+                return false;
+            }
+            options.testCell = (text == "none") ? std::string() : text;
         } else if (arg == "--rate") {
             if (!takeInt("--rate", options.spec.sampleRate)) {
                 return false;
             }
+            options.signalShapeSpecified = true;
         } else if (arg == "--seconds") {
             if (!takeDouble("--seconds", options.spec.seconds)) {
                 return false;
             }
+            options.signalShapeSpecified = true;
         } else if (arg == "--channels") {
             if (!takeInt("--channels", options.spec.channels)) {
                 return false;
             }
+            options.signalShapeSpecified = true;
         } else if (arg == "--db") {
             if (!takeDouble("--db", options.spec.levelDbfs)) {
                 return false;
             }
+            options.signalShapeSpecified = true;
         } else if (arg == "--freq") {
             if (!takeDouble("--freq", options.spec.frequencyHz)) {
                 return false;
             }
+            options.signalShapeSpecified = true;
         } else if (arg == "--sweep-start") {
             if (!takeDouble("--sweep-start", options.spec.sweepStartHz)) {
                 return false;
             }
+            options.signalShapeSpecified = true;
         } else if (arg == "--sweep-end") {
             if (!takeDouble("--sweep-end", options.spec.sweepEndHz)) {
                 return false;
             }
+            options.signalShapeSpecified = true;
         } else if (arg == "--burst-ms") {
             if (!takeDouble("--burst-ms", options.spec.burstMs)) {
                 return false;
             }
+            options.signalShapeSpecified = true;
         } else if (arg == "--noise-seed") {
             std::string text;
             if (!takeValue("--noise-seed", text)) {
@@ -303,6 +328,7 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
                 error = "invalid --noise-seed value: '" + text + "'";
                 return false;
             }
+            options.signalShapeSpecified = true;
         } else if (arg == "--input-db") {
             if (!takeFloat("--input-db", options.engineParams.channel[0].inputDb)) {
                 return false;
@@ -331,11 +357,13 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
             if (!takeFloat("--attack", options.engineParams.channel[0].attack)) {
                 return false;
             }
+            options.engineParams.channel[1].attack = options.engineParams.channel[0].attack;
             options.engineParametersSpecified = true;
         } else if (arg == "--release") {
             if (!takeFloat("--release", options.engineParams.channel[0].release)) {
                 return false;
             }
+            options.engineParams.channel[1].release = options.engineParams.channel[0].release;
             options.engineParametersSpecified = true;
         } else if (arg == "--time") {
             std::string text;
@@ -388,6 +416,9 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
                 error = "--oversampling must be 1, 2, 4, or 8";
                 return false;
             }
+            // An offline render is rendered, not monitored, so set both.
+            options.engineParams.config.renderOversampling =
+                options.engineParams.config.liveOversampling;
             options.engineParametersSpecified = true;
         } else if (arg == "--phase") {
             std::string text;
@@ -493,6 +524,17 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
         error = "--burst-ms cannot exceed --seconds";
         return false;
     }
+    if ((options.spec.kind == mesh_render::SignalKind::PinkNoise) && options.inputPath.empty() &&
+        (options.spec.levelDbfs > -12.0)) {
+        error = "pink noise has ~12 dB crest factor; --db above -12 dBFS would clip. "
+                "Lower the level or use a different signal.";
+        return false;
+    }
+    if (!options.inputPath.empty() && options.signalShapeSpecified) {
+        // The file's own rate and channel count win; say so instead of letting
+        // a caller believe --rate 96000 applied.
+        options.inputFlagsIgnored = true;
+    }
     if (options.inputPath.empty()) {
         const double estimatedBytes = options.spec.seconds *
                                       static_cast<double>(options.spec.sampleRate) *
@@ -584,6 +626,11 @@ int runRender(const Options& options, std::string& error) {
     engine.prepare(static_cast<double>(audio.sampleRate), kBlockSize);
     engine.setParams(options.engineParams);
 
+    mesh_render::ReferenceGainCell referenceCell;
+    if (options.testCell == "rc1") {
+        engine.setGainCell(&referenceCell);
+    }
+
     mesh_render::processInterleaved(audio, engine, kBlockSize);
 
     if (!mesh_render::writeWav(options.outputPath, audio, error)) {
@@ -621,6 +668,11 @@ int main(int argc, char** argv) {
             // the passthrough scaffold does not apply them yet.
             std::cerr << "warning: engine parameters are accepted but not applied by the "
                          "passthrough engine (tickets 02-04)\n";
+        }
+        if (options.inputFlagsIgnored) {
+            std::cerr << "warning: signal-shaping flags (--rate/--channels/--db/--freq/"
+                         "--seconds/--sweep-*/--burst-ms) are ignored with --in; the WAV's own "
+                         "rate and channel count are used\n";
         }
 
         const int result = runRender(options, error);

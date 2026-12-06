@@ -45,9 +45,9 @@ Note: `cmake`, `ninja`, `cl`, and `clang-format` live inside Visual Studio 2022 
 | Build (debug) | `scripts\cmake-vs.cmd --build --preset debug` (verified) |
 | Build (release) | `scripts\cmake-vs.cmd --build --preset release` (verified) |
 | Configure + build + test | `scripts\cmake-vs.cmd --workflow --preset release` (verified; also `debug`) |
-| Test (all) | `scripts\ctest-vs.cmd --preset debug` (verified; 12/12 pass in debug and release, including the Python analysis tests) |
+| Test (all) | `scripts\ctest-vs.cmd --preset debug` (verified; 13/13 pass in debug and release, including the Python analysis tests) |
 | Test (one) | `scripts\ctest-vs.cmd --preset release -R mesh_dsp_tests` (verified) |
-| Python tests | `uv run --project tools/analysis --locked --group dev pytest -q tools/analysis/tests` (verified; 8 passed) |
+| Python tests | `uv run --project tools/analysis --locked --group dev pytest -q tools/analysis/tests` (verified; 8 passed, 2 skipped without a renderer) |
 | Analysis suite | `uv run --project tools/analysis --locked python tools/analysis/analyze.py --outdir build/analysis` (verified; writes `report.md`, `report.json`, 7 PNGs) |
 | Run the render CLI | `build\release\tests\mesh_render.exe --signal sine --out build\sine.wav` (verified) |
 | Format | `& 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\Llvm\x64\bin\clang-format.exe' -i dsp/include/mesh_dsp/*.h dsp/src/*.cpp tests/dsp/*.cpp tests/render/*.h tests/render/*.cpp` (verified) |
