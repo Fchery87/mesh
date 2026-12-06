@@ -64,6 +64,7 @@ Note: `cmake`, `ninja`, `cl`, and `clang-format` live inside Visual Studio 2022 
 - Keep VST3 implementation strictly DAW-agnostic. Never add REAPER-only hacks or use `cockos-effects` identifiers.
 - Use `uv` for all Python virtual environments and packages in `tools/analysis/`; never run global `pip install`.
 - Use terms from [docs/GLOSSARY.md](docs/GLOSSARY.md) consistently across specs, code, and UI labels.
+- Analysis metrics report `ok` only when a spec threshold exists and passes. Features that do not exist yet are `baseline`; comparisons without a threshold are `info`. Probe the renderer instead of assuming a capability.
 
 ## Boundaries
 

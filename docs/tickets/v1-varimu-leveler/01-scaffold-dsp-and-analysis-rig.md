@@ -39,3 +39,11 @@ Establish the build, test, and measurement foundation so every subsequent DSP an
 - Test seam: `mesh_dsp_tests` (CTest) and `mesh_render` + `uv run tools/analysis/analyze.py`.
 - Known trap: CMake, Ninja, `cl.exe`, and `clang-format` are inside VS 2022 Build Tools and not on default `PATH`; document exact invocation via `vcvars64.bat`.
 - Run `vet-dependency` before adding any C++ test library (e.g., Catch2/doctest) or Python packages (`numpy`, `scipy`, `matplotlib`, `soundfile`).
+
+## Follow-ups (not in ticket 01)
+
+- Step timing covers RC1 only. Loop all 10 Time Constant positions with a tail of at least 5x the target release once the timing network honors `--time` (ticket 03).
+- THD reports `info` until the rig renders 2, 6 and 15 dB GR and asserts strict monotonicity; locate those input levels from the static curve once `VarMuCell` exists (ticket 02).
+- Capability probes are coarse (`--threshold 10` at -12 dBFS, exact array equality). Strengthen them or add `mesh_render --capabilities` before relying on them for pass/fail (ticket 04).
+- Parallel ripple is an envelope proxy until Mix exists; then measure the wet/dry magnitude response the spec constrains to +/- 0.1 dB.
+- Assert that a mono block reaches the cell as identical samples on both channels, not only that channel 0 comes back correct.
