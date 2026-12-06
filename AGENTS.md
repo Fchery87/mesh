@@ -16,11 +16,12 @@ Mesh is a low-CPU, DAW-agnostic VST3 variable-mu tube leveler for personal studi
 
 ## Map
 
-The repo is pre-scaffold; only planning docs exist today. Target layout once Ticket 1 lands:
+The scaffold landed in Ticket 01: `dsp/`, `tests/`, and `tools/analysis/` exist and build. `plugin/` arrives with the JUCE shell ticket.
 
 - `dsp/`: standalone C++20 DSP library (`mesh_dsp`), including `IGainCell` interface and variable-mu engine.
 - `plugin/`: JUCE 9 VST3 and Standalone wrapper, parameter tree, state serialization, and HiDPI vector UI.
-- `tests/`: C++ unit tests (`mesh_dsp_tests`) and headless render CLI (`mesh_render`).
+- `tests/`: C++ unit tests (`mesh_dsp_tests`), headless render CLI (`mesh_render`), and the JUCE-free guard.
+- `third_party/doctest/`: vendored MIT single-header test framework (pinned `v2.5.3`).
 - `tools/analysis/`: `uv`-managed Python scripts that plot GR curves, step responses, frequency response, THD, aliasing, and phase/null checks.
 - `docs/specs/`: feature specifications (source of truth for "done").
 - `docs/decisions/`: Architecture Decision Records (ADRs).
@@ -28,7 +29,7 @@ The repo is pre-scaffold; only planning docs exist today. Target layout once Tic
 
 ## Commands
 
-Every command here was run and works. Commands marked "not yet configured" wait on the repo scaffold ticket.
+Every command here was run and works. `scripts\cmake-vs.cmd` and `scripts\ctest-vs.cmd` locate VS 2022 Build Tools, call `vcvars64.bat`, and then run CMake/CTest, so no separate shell setup is needed.
 
 Note: `cmake`, `ninja`, `cl`, and `clang-format` live inside Visual Studio 2022 Build Tools and are not on default `PATH`. Initialize `vcvars64.bat` or call the full paths below.
 
@@ -40,14 +41,16 @@ Note: `cmake`, `ninja`, `cl`, and `clang-format` live inside Visual Studio 2022 
 | Verify clang-format | `& 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\Llvm\x64\bin\clang-format.exe' --version` (verified: `19.1.5`) |
 | Verify uv / Python | `uv --version; uv python list --only-installed` (verified: `uv 0.12.3`, CPython `3.11.15`) |
 | Init MSVC env (cmd) | `"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"` |
-| Install | Not yet configured (no `CMakeLists.txt` or `pyproject.toml` yet) |
-| Run locally | Not yet configured (Standalone app target added in scaffold ticket) |
-| Test (all) | Not yet configured (`ctest` + `uv run` analysis suite added in scaffold ticket) |
-| Test (one file) | Not yet configured |
-| Lint | Not yet configured (MSVC `/W4 /WX` warnings as errors in CMake) |
-| Format | Not yet configured (`clang-format` config added in scaffold ticket) |
-| Type check | Handled by C++20 compilation (`/permissive-`) |
-| Build | Not yet configured (`cmake --preset release && cmake --build --preset release`) |
+| Install Python deps | `uv sync --project tools/analysis --locked` (verified; creates `tools/analysis/.venv`) |
+| Build (debug) | `scripts\cmake-vs.cmd --build --preset debug` (verified) |
+| Build (release) | `scripts\cmake-vs.cmd --build --preset release` (verified) |
+| Configure + build + test | `scripts\cmake-vs.cmd --workflow --preset release` (verified; also `debug`) |
+| Test (all) | `scripts\ctest-vs.cmd --preset debug` (verified; 6/6 pass in debug and release) |
+| Test (one) | `scripts\ctest-vs.cmd --preset release -R mesh_dsp_tests` (verified) |
+| Analysis suite | `uv run --project tools/analysis --locked python tools/analysis/analyze.py --outdir build/analysis` (verified; writes `report.md`, `report.json`, 7 PNGs) |
+| Run the render CLI | `build\release\tests\mesh_render.exe --signal sine --out build\sine.wav` (verified) |
+| Format | `& 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\Llvm\x64\bin\clang-format.exe' -i dsp/include/mesh_dsp/*.h dsp/src/*.cpp tests/dsp/*.cpp tests/render/*.h tests/render/*.cpp` (verified) |
+| Lint / type check | Handled by the build: MSVC `/W4 /WX /permissive- /fp:precise` C++20 |
 
 ## Conventions
 

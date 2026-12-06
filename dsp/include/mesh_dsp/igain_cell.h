@@ -1,0 +1,42 @@
+#pragma once
+
+namespace mesh_dsp {
+
+// One oversampled stereo-pair block handed to a gain cell.
+//
+// Audio is processed in place. `sidechain` carries the already-conditioned
+// detector signal (sidechain HPF/tilt applied, tap selected); in Internal mode
+// it points at the same buffers as `audio`. `gainReductionDb` is written by the
+// cell and reports per-channel reduction in dB (0 = no reduction, positive
+// values mean output level fell by that many dB).
+//
+// Pointers are non-owning and only valid for the duration of process().
+struct GainCellBlock {
+    float* audio[2] = {nullptr, nullptr};
+    const float* sidechain[2] = {nullptr, nullptr};
+    float gainReductionDb[2] = {0.0f, 0.0f};
+    int numSamples = 0;
+    float detectorLink = 1.0f; // 0..1 blend between the two detector channels
+};
+
+// Swappable gain-cell seam (ADR 0003). v1 implements VarMuCell; a future v2
+// Opto (T4) cell slots in behind the same interface.
+//
+// The cell runs entirely at the oversampled rate so the 0.2 ms attack stays
+// stable inside the feedback loop. Implementations must not allocate, lock or
+// perform I/O inside process().
+class IGainCell {
+public:
+    virtual ~IGainCell() = default;
+
+    // Called off the audio thread. `oversampledRate` is base rate times factor.
+    virtual void prepare(double oversampledRate, int maxBlockSize) = 0;
+
+    // Returns every state variable and timing capacitor to rest.
+    virtual void reset() noexcept = 0;
+
+    // Audio thread. Processes `block.numSamples` frames in place.
+    virtual void process(GainCellBlock& block) noexcept = 0;
+};
+
+} // namespace mesh_dsp

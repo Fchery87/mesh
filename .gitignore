@@ -1,0 +1,42 @@
+# Build output
+/build/
+/out/
+cmake-build-*/
+
+# CMake/Ninja bookkeeping
+CMakeUserPresets.json
+compile_commands.json
+
+# Python (uv-managed analysis rig)
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+tools/analysis/.venv/
+tools/analysis/__pycache__/
+tools/analysis/**/*.egg-info/
+
+# Generated measurement output
+/reports/
+/docs/analysis/reports/
+
+# Downloaded SDKs and third-party build trees (vendored single headers are tracked)
+downloads/
+_external/
+third_party/**/build/
+
+# Editor / IDE temp files
+.vs/
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+*.user
+*.suo
+
+# OS clutter
+Thumbs.db
+desktop.ini
+.DS_Store
