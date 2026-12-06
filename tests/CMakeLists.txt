@@ -24,6 +24,7 @@ add_executable(mesh_dsp_tests
     dsp/var_mu_tests.cpp
     dsp/timing_tests.cpp
     dsp/ballistics_tests.cpp
+    dsp/engine_ballistics_tests.cpp
 )
 target_link_libraries(mesh_dsp_tests PRIVATE mesh_dsp mesh_render_core mesh_doctest)
 
