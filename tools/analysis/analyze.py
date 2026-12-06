@@ -197,6 +197,21 @@ class Metric:
     extra: dict = field(default_factory=dict)
 
 
+def static_reduction_available(renderer: Renderer, rate: int) -> bool:
+    """True only if the cell actually applies two different reduction depths.
+
+    Exact-change probes are fragile; this compares the output level at 2 dB and
+    15 dB and requires the expected ~13 dB drop.
+    """
+    base = (
+        "--signal", "sine", "--db", "-40", "--freq", "1000",
+        "--seconds", "0.3", "--rate", str(rate), "--cell", "varmu",
+    )
+    shallow = renderer.render("probe_reduction_2", *base, "--reduction-db", "2")
+    deep = renderer.render("probe_reduction_15", *base, "--reduction-db", "15")
+    return (amplitude_to_db(rms(shallow)) - amplitude_to_db(rms(deep))) > 6.0
+
+
 def measure_static_gr(renderer: Renderer, outdir: Path, rate: int) -> Metric:
     input_levels: list[float] = []  # sine RMS dBFS
     output_levels: list[float] = []
@@ -557,7 +572,10 @@ def measure_thd(
             extra={"thd_percent": thd_percent},
         )
 
-    results: list[tuple[float, float, float]] = []
+    loud_dry = renderer.render(
+        "thd_loud_dry", *common, "--cell", "varmu", "--reduction-db", "0"
+    )
+    results: list[tuple[float, float, float, float]] = []
     for reduction in (2.0, 6.0, 15.0):
         probe = (
             "--signal", "sine",
@@ -579,9 +597,10 @@ def measure_thd(
             "--cell", "varmu",
             "--reduction-db", str(reduction),
         )
+        large_signal_reduction = amplitude_to_db(rms(loud_dry)) - amplitude_to_db(rms(samples))
         signal = mono(samples)[int(0.1 * rate) :]
         thd_percent, _, harmonic_frequencies = _thd_percent(signal, rate, fundamental_hz)
-        results.append((reduction, thd_percent, measured_reduction))
+        results.append((reduction, thd_percent, measured_reduction, large_signal_reduction))
 
         window = windows.blackmanharris(min(signal.size, int(0.5 * rate)))
         magnitudes = 2.0 * np.abs(np.fft.rfft(signal[: window.size] * window)) / float(np.sum(window))
@@ -594,11 +613,13 @@ def measure_thd(
         )
 
     monotonic = all(results[index][1] < results[index + 1][1] for index in range(len(results) - 1))
-    audible = all(value > 0.1 for _, value, _ in results)
-    depths_match = all(abs(measured - requested) <= 0.5 for requested, _, measured in results)
+    audible = all(value > 0.1 for _, value, _, _ in results)
+    depths_match = all(
+        abs(measured - requested) <= 0.5 for requested, _, measured, _ in results
+    )
     axis.set_xlabel("Frequency (Hz)")
     axis.set_ylabel("Amplitude (dBFS)")
-    axis.set_title("THD spectrum at 2/6/15 dB gain reduction, 1 kHz")
+    axis.set_title("THD spectrum at 2/6/15 dB static gain reduction, 1 kHz")
     axis.set_xlim(20, 20000)
     axis.set_ylim(-160, 5)
     axis.grid(True, which="both", alpha=0.3)
@@ -606,8 +627,8 @@ def measure_thd(
     plot = save_figure(figure, outdir, "thd_spectrum.png")
 
     detail = ", ".join(
-        f"{gr:g} dB (measured {measured:+.2f}) -> {thd:.2f}%"
-        for gr, thd, measured in results
+        f"{gr:g} dB static (measured {measured:+.2f}, large-signal {large:.1f}) -> {thd:.2f}%"
+        for gr, thd, measured, large in results
     )
     return Metric(
         name="THD spectrum",
@@ -616,14 +637,20 @@ def measure_thd(
         unit="% THD at 15 dB GR",
         detail=(
             f"THD rises with gain reduction at the -6 dBFS drive level: {detail}. "
-            "Monotonicity is measured down to -18 dBFS; below that the model is not claimed."
+            "Static depth is measured at -40 dBFS; a manual sweep was monotonic to -18 dBFS "
+            "and is not claimed below that."
         ),
-        threshold="strictly increasing at 2/6/15 dB GR, measured depth +/-0.5 dB",
+        threshold="strictly increasing at 2/6/15 dB GR, static depth +/-0.5 dB",
         plot=plot,
         extra={
             "thd_by_reduction": [
-                {"gr_db": gr, "measured_gr_db": measured, "thd_percent": thd}
-                for gr, thd, measured in results
+                {
+                    "gr_db": gr,
+                    "measured_static_gr_db": measured,
+                    "measured_large_signal_gr_db": large,
+                    "thd_percent": thd,
+                }
+                for gr, thd, measured, large in results
             ]
         },
     )
@@ -968,12 +995,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         capabilities = {
             "gain reduction (threshold)": renderer.flag_has_effect(("--threshold", "10"), probe),
-            # Two depths must differ from each other; a cell that ignores the
-            # request but colors the signal would otherwise look "honored".
-            "static gain reduction (cell)": renderer.flag_has_effect(
-                ("--reduction-db", "15"),
-                (*probe, "--cell", "varmu", "--reduction-db", "2"),
-            ),
+            "static gain reduction (cell)": static_reduction_available(renderer, args.rate),
             "parallel mix": renderer.flag_has_effect(("--mix", "0"), probe),
             "delta": renderer.flag_has_effect(("--delta",), probe),
             "oversampling": renderer.flag_has_effect(("--oversampling", "8"), probe),

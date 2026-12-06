@@ -28,6 +28,7 @@ void VarMuCell::prepare(double /*runRate*/, int /*maxBlockSize*/) {
     if (!built_) {
         rebuild();
     }
+    updateReduction();
 }
 
 void VarMuCell::setParams(const EngineParams& params) noexcept {
@@ -135,20 +136,29 @@ void VarMuCell::process(GainCellBlock& block) noexcept {
         block.gainReductionDb[channel] = reductionDb_[channel];
 
         for (int i = 0; i < block.numSamples; ++i) {
-            const float x = samples[i] * driveScale_ * kDriveVoltsPerUnit;
+            // Clamp the driven grid voltage to a finite range: a near-FLT_MAX
+            // sample scaled by the drive can overflow to Inf, and Inf*0 in the
+            // Color blend would turn into NaN.
+            float x = samples[i] * driveScale_ * kDriveVoltsPerUnit;
+            if (std::isnan(x)) {
+                x = 0.0f;
+            }
+            x = std::clamp(x, -kMaxDriveVolts, kMaxDriveVolts);
 
             float y = 0.0f;
             if (color <= 0.0f) {
                 // Local linear tangent: exact gain reduction, zero harmonics,
                 // and zero at silence by construction.
                 y = linearGain * x;
+            } else if (color == 1.0f) {
+                // Exact nominal path, no blend arithmetic at all.
+                y = (curve_.current(positiveGrid + x) - curve_.current(gridBase - x) - quiescent) *
+                    makeup_;
             } else {
-                const float driven = (color <= 1.0f) ? x : (color * x);
+                const float driven = (color < 1.0f) ? x : (color * x);
                 const float full = curve_.current(positiveGrid + driven) -
                                    curve_.current(gridBase - driven) - quiescent;
-                if (color <= 1.0f) {
-                    // (1 - color) * linear + color * full avoids the catastrophic
-                    // cancellation of linear + (full - linear) at color = 1.
+                if (color < 1.0f) {
                     const float linear = (slopePositive + slopeBase) * x;
                     y = (((1.0f - color) * linear) + (color * full)) * makeup_;
                 } else {

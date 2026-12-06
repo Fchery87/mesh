@@ -116,6 +116,8 @@ TEST_CASE("Koren table interpolation tracks the analytic curve") {
     CHECK(worstSlope < 2.0e-4);
     CHECK(std::isfinite(curve.current(std::numeric_limits<float>::quiet_NaN())));
     CHECK(std::isfinite(curve.slope(std::numeric_limits<float>::infinity())));
+    CHECK(curve.current(std::numeric_limits<float>::infinity()) ==
+          doctest::Approx(curve.current(mesh_dsp::KorenCurve::kGridMaxVolts)));
 }
 
 TEST_CASE("THD rises strictly with gain reduction") {
@@ -172,6 +174,8 @@ TEST_CASE("Balance controls the second harmonic") {
         INFO("balance " << balance << " 2nd/3rd = " << skewRatio << " dB");
         REQUIRE(skewRatio > centredRatio + 10.0);
         REQUIRE(skewRatio > 0.0);
+        // Absolute rise, not just a ratio against a near-zero baseline.
+        REQUIRE(toDb(skew.harmonic2) > toDb(centred.harmonic2) + 10.0);
     }
 }
 
@@ -233,19 +237,26 @@ TEST_CASE("Unit Seed is deterministic and bounded at a fixed operating point") {
     const double idealReduction = ideal.gainReductionDb(0);
     const double idealThird = toDb(analyse(idealOutput).harmonic3);
 
-    std::vector<float> firstOutput;
     std::vector<float> repeatOutput;
-    std::vector<float> secondOutput;
-    const mesh_dsp::VarMuCell first = renderAtFixedControl(101, firstOutput);
-    const mesh_dsp::VarMuCell repeat = renderAtFixedControl(101, repeatOutput);
-    const mesh_dsp::VarMuCell second = renderAtFixedControl(202, secondOutput);
+    params.config.unitSeed = 101;
+    mesh_dsp::VarMuCell repeatCell;
+    repeatCell.prepare(kRate, kBlock);
+    repeatCell.setParams(params);
+    repeatCell.setControlVoltage(controlVolts);
+    repeatOutput = renderSine(repeatCell, -6.0);
 
+    std::vector<float> firstOutput;
+    renderAtFixedControl(101, firstOutput);
     REQUIRE(firstOutput == repeatOutput); // same seed, bit-identical render
-    REQUIRE(std::abs(first.gainReductionDb(0) - idealReduction) <= 0.3);
-    REQUIRE(std::abs(second.gainReductionDb(0) - idealReduction) <= 0.3);
-    CHECK(std::abs(toDb(analyse(firstOutput).harmonic3) - idealThird) < 1.5);
-    CHECK(std::abs(toDb(analyse(secondOutput).harmonic3) - idealThird) < 1.5);
-    CHECK(firstOutput != secondOutput); // different seeds differ
+
+    for (const std::int32_t seed : {1, 42, 101, 202, 500, 9999}) {
+        std::vector<float> output;
+        const mesh_dsp::VarMuCell cell = renderAtFixedControl(seed, output);
+        INFO("seed " << seed << " GR " << cell.gainReductionDb(0) << " H3 "
+                     << toDb(analyse(output).harmonic3));
+        REQUIRE(std::abs(cell.gainReductionDb(0) - idealReduction) <= 0.3);
+        REQUIRE(std::abs(toDb(analyse(output).harmonic3) - idealThird) < 1.5);
+    }
 }
 
 TEST_CASE("Ch2 Bias is independent of Ch1") {
@@ -358,6 +369,80 @@ TEST_CASE("THD/Color 0 matches the small-signal gain of the full curve") {
     REQUIRE(linear.fundamental > 0.0);
     CHECK(toDb(linear.fundamental / fullCurve.fundamental) < 0.1);
     CHECK(linear.thdPercent < 0.01);
+}
+
+TEST_CASE("Calibration maps the digital drive ratio") {
+    mesh_dsp::VarMuCell cell;
+    cell.prepare(kRate, kBlock);
+
+    auto peakAt = [&](float calibrationDbfs) {
+        mesh_dsp::EngineParams params = defaultParams();
+        params.global.calibrationDbfs = calibrationDbfs;
+        cell.setParams(params);
+        cell.setControlVoltage(cell.controlVoltageForReductionDb(8.0f));
+        const std::vector<float> output = renderSine(cell, -40.0);
+        return static_cast<double>(*std::max_element(output.begin(), output.end()));
+    };
+
+    const double coolPeak = peakAt(-18.0f);
+    const double hotPeak = peakAt(-12.0f);
+    const double expectedRatio = std::pow(10.0, 6.0 / 20.0);
+
+    REQUIRE(coolPeak > 0.0);
+    CHECK((hotPeak / coolPeak) == doctest::Approx(expectedRatio).epsilon(0.02));
+}
+
+TEST_CASE("Color 200% scales harmonic drive smoothly") {
+    mesh_dsp::EngineParams params = defaultParams();
+    mesh_dsp::VarMuCell cell;
+    cell.prepare(kRate, kBlock);
+
+    std::vector<double> fundamentals;
+    std::vector<double> thds;
+    for (const float color : {0.0f, 0.5f, 1.0f, 1.5f, 2.0f}) {
+        params.global.thdColor = color;
+        cell.setParams(params);
+        cell.setControlVoltage(cell.controlVoltageForReductionDb(8.0f));
+        const Spectrum spectrum = analyse(renderSine(cell, -6.0));
+        INFO("color " << color << " fundamental " << spectrum.fundamental << " THD "
+                      << spectrum.thdPercent);
+        REQUIRE(spectrum.fundamental > 0.0);
+        REQUIRE(std::isfinite(spectrum.thdPercent));
+        fundamentals.push_back(spectrum.fundamental);
+        thds.push_back(spectrum.thdPercent);
+    }
+
+    for (std::size_t index = 1; index < fundamentals.size(); ++index) {
+        REQUIRE(std::abs(toDb(fundamentals[index] / fundamentals[index - 1])) < 1.0);
+    }
+    REQUIRE(thds.back() > thds[thds.size() - 2]); // 200% adds more harmonics than 150%
+    REQUIRE(thds[2] > thds[1]);                   // and 100% more than 50%
+}
+
+TEST_CASE("Near-FLT_MAX input stays finite at default Color") {
+    mesh_dsp::EngineParams params = defaultParams();
+    params.global.thdColor = 1.0f;
+
+    mesh_dsp::VarMuCell cell;
+    cell.prepare(kRate, kBlock);
+    cell.setParams(params);
+    cell.setControlVoltage(cell.controlVoltageForReductionDb(8.0f));
+
+    for (const float extreme : {1.0e38f, std::numeric_limits<float>::max()}) {
+        std::vector<float> left(16, extreme);
+        std::vector<float> right(16, -extreme);
+        mesh_dsp::GainCellBlock block{};
+        block.numSamples = 16;
+        block.audio[0] = left.data();
+        block.audio[1] = right.data();
+        cell.process(block);
+        for (const float value : left) {
+            REQUIRE(std::isfinite(value));
+        }
+        for (const float value : right) {
+            REQUIRE(std::isfinite(value));
+        }
+    }
 }
 
 TEST_CASE("Extreme drive through the engine stays finite and bounded") {

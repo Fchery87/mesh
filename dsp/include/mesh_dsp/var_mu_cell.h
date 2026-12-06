@@ -55,6 +55,7 @@ private:
     static constexpr float kDriveVoltsPerUnit = 8.0f;
     static constexpr float kNominalBias = 5.0f;
     static constexpr float kMaxControlVolts = 40.0f;
+    static constexpr float kMaxDriveVolts = 1.0e6f;
 
     KorenCurve curve_{};
     EngineParams params_{};

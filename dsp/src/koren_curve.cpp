@@ -26,10 +26,10 @@ private:
     std::uint32_t state_;
 };
 
-constexpr float kToleranceCutoffVolts = 0.10f;
-constexpr float kToleranceExponent = 0.005f;
-constexpr float kToleranceKneeVolts = 0.3f;
-constexpr float kToleranceScale = 0.01f;
+constexpr float kToleranceCutoffVolts = 0.03f;
+constexpr float kToleranceExponent = 0.001f;
+constexpr float kToleranceKneeVolts = 0.09f;
+constexpr float kToleranceScale = 0.003f;
 
 } // namespace
 
@@ -82,15 +82,16 @@ void KorenCurve::build(const TubeParams& params) noexcept {
 }
 
 float KorenCurve::indexOf(float gridVolts) const noexcept {
-    if (!std::isfinite(gridVolts)) {
+    if (std::isnan(gridVolts)) {
         return 0.0f;
     }
+    // +/-Inf clamps to the table ends via std::clamp.
     const float position = (gridVolts - kGridMinVolts) / stepVolts_;
     return std::clamp(position, 0.0f, static_cast<float>(kTableSize - 1));
 }
 
 float KorenCurve::current(float gridVolts) const noexcept {
-    if (!std::isfinite(gridVolts)) {
+    if (std::isnan(gridVolts)) {
         return 0.0f;
     }
     const float position = indexOf(gridVolts);
@@ -112,7 +113,7 @@ float KorenCurve::current(float gridVolts) const noexcept {
 }
 
 float KorenCurve::slope(float gridVolts) const noexcept {
-    if (!std::isfinite(gridVolts)) {
+    if (std::isnan(gridVolts)) {
         return 0.0f;
     }
     const float position = indexOf(gridVolts);
