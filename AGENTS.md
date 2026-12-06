@@ -9,7 +9,7 @@ Mesh is a low-CPU, DAW-agnostic VST3 variable-mu tube leveler for personal studi
 ## Stack
 
 - **DSP core:** C++20 standalone library (`mesh_dsp`, zero JUCE dependencies).
-- **Plugin shell and UI:** JUCE 9 (Starter tier, free for personal use), targeting Windows x64 VST3 and Standalone.
+- **Plugin shell and UI:** JUCE 9.0.6 (Starter commercial tier, free under US$20,000 annual revenue/funding), targeting Windows x64 VST3 and Standalone.
 - **Build tools (verified installed):** Visual Studio 2022 Build Tools (MSVC `14.44.35207` x64), CMake `3.31.6-msvc6`, Ninja `1.12.1`, `clang-format` `19.1.5`, Git `2.45.2`.
 - **Analysis and test scripts:** Python `3.11.15` managed via `uv 0.12.3`.
 - **Plugin validation:** `pluginval` v2 (not yet installed; to be pinned during scaffold ticket).
