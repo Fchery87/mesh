@@ -15,8 +15,9 @@ namespace {
 // RC tau onto the table. The peak detector's finite bandwidth adds a roughly
 // fixed lag, which is proportionally larger for the fastest rows; this curve
 // compensates that lag and is calibrated at the spec's 10 dB steady-GR point
-// with a 10 kHz probe (see tests/dsp/ballistics_tests.cpp). It is
-// depth-independent because the loop gain is fixed at the linear point.
+// with a 10 kHz probe (see tests/dsp/ballistics_tests.cpp). It is calibrated for
+// the nominal 10 dB operating point; at very shallow GR (a few dB) the detector
+// is near its floor and the measured attack runs longer.
 [[nodiscard]] float loopAttackScale(float attackMs) noexcept {
     struct Point {
         float ms;
@@ -94,6 +95,7 @@ void VarMuCell::prepare(double runRate, int /*maxBlockSize*/) {
     sampleRate_ = static_cast<float>((runRate > 0.0) ? runRate : 48000.0);
     detectorCoefficient_ =
         std::exp(-1.0f / (sampleRate_ * 0.0001f)); // 0.1 ms peak-follower release
+    detectorState_ = 0.0f;
     if (!built_) {
         rebuild();
     }

@@ -380,9 +380,10 @@ def measure_step_timing(
         name="Step attack/release",
         status="ok" if (attack_ok and release_ok) else "fail",
         value=finite(attack_ms),
-        unit="ms attack (RC1)",
+        unit="ms attack (RC1, Color 0, 96 kHz)",
         detail=(
-            f"steady GR {steady_gr:.2f} dB; attack {attack_ms if attack_ms is None else round(attack_ms, 3)} ms; "
+            f"Color 0, {rate} Hz internal; steady GR {steady_gr:.2f} dB; "
+            f"attack {attack_ms if attack_ms is None else round(attack_ms, 3)} ms; "
             f"release {release_ms if release_ms is None else round(release_ms, 2)} ms{attack_note}"
         ),
         threshold=f"{target_attack} ms +/-10% attack, {release_target_ms:.0f} ms +/-10% release",

@@ -204,7 +204,7 @@ TEST_CASE("Closed-loop attack at 4x is characterized for ticket 04") {
     INFO("192 kHz RC1 attack " << measured.attackMs << " ms (target " << target.attackMs << ")");
     REQUIRE(measured.valid);
     REQUIRE(measured.attackMs > 0.9 * target.attackMs);
-    REQUIRE(measured.attackMs < 1.6 * target.attackMs);
+    REQUIRE(measured.attackMs < 1.4 * target.attackMs);
     // Release is rate-invariant and must still hold.
     REQUIRE(std::abs(measured.releaseMs - target.releaseMs) / target.releaseMs <= 0.10);
 }
