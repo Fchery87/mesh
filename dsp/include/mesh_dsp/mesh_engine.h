@@ -59,6 +59,18 @@ public:
     // sanitized on entry and output is always finite.
     void process(float* const* channels, int numChannels, int numSamples) noexcept;
 
+    // Same as process() with an external sidechain bus at the base rate.
+    // `sidechain` may be null (treated as a silent/disconnected key). The
+    // external buffers must be at least numSamples long.
+    void processWithSidechain(float* const* channels, int numChannels,
+                              const float* const* sidechain, int sidechainChannels,
+                              int numSamples) noexcept;
+
+    // Mono bus layout: uses Ch1 controls and ignores M/S and Detector Link.
+    // Message thread.
+    void setMono(bool mono) noexcept;
+    [[nodiscard]] bool isMono() const noexcept { return mono_; }
+
 private:
     static constexpr int kMaxChannels = 2;
     static constexpr int kConfigCount = 8; // 4 factors x 2 phase modes
@@ -72,8 +84,8 @@ private:
     void prepareChain() noexcept;
     void advanceBypass(const float* const* channels, int activeChannels, int offset,
                        int numSamples) noexcept;
-    void processWet(float* const* channels, int activeChannels, int offset,
-                    int numSamples) noexcept;
+    void processWet(float* const* channels, int activeChannels, int offset, int numSamples,
+                    const float* const* externalSidechain, int externalChannels) noexcept;
     void applyCrossfade(float* const* channels, int activeChannels, int offset,
                         int numSamples) noexcept;
 
@@ -82,10 +94,13 @@ private:
     std::vector<float> monoInScratch_{};
     std::vector<float> monoOutScratch_{};
     std::vector<float> dryOs_[kMaxChannels]{};
+    std::vector<float> sidechainOs_[kMaxChannels]{};
+    std::vector<float> listenOs_[kMaxChannels]{};
     std::vector<float> bypassOut_[kMaxChannels]{};
     std::vector<float> bypassDelay_[kMaxChannels]{};
 
     Oversampler oversamplers_[kConfigCount]{};
+    Oversampler sidechainOversampler_{};
     Transformer inputTransformer_{};
     Transformer outputTransformer_{};
     TubeOutputStage outputStage_{};
@@ -96,6 +111,7 @@ private:
     bool prepared_ = false;
     bool hasProcessed_ = false;
     bool chainActive_ = false;
+    bool mono_ = false;
 
     int bypassWrite_ = 0;
     int crossfadeRemaining_ = 0;

@@ -58,6 +58,9 @@ void MeshEngine::prepareChain() noexcept {
     outputStage_.prepare(runRate);
     outputStage_.setAdaa(params_.config.outputAdaa);
     outputTransformer_.prepare(runRate, 2.0f, 0.9f);
+    sidechainOversampler_.prepare(sampleRate_, maxBlockSize_,
+                                  static_cast<OversamplingFactor>(factor),
+                                  params_.config.phaseMode);
     chainActive_ = params_.global.toneChain && (params_.global.thdColor > 0.0f);
     if (!chainActive_) {
         inputTransformer_.reset();
@@ -74,6 +77,8 @@ void MeshEngine::prepare(double sampleRate, int maxBlockSize) {
 
     for (int ch = 0; ch < kMaxChannels; ++ch) {
         dryOs_[ch].assign(static_cast<std::size_t>(maxOsBlock), 0.0f);
+        sidechainOs_[ch].assign(static_cast<std::size_t>(maxOsBlock), 0.0f);
+        listenOs_[ch].assign(static_cast<std::size_t>(maxOsBlock), 0.0f);
         bypassOut_[ch].assign(static_cast<std::size_t>(blockCapacity), 0.0f);
         bypassDelay_[ch].assign(static_cast<std::size_t>(kBypassCapacity), 0.0f);
     }
@@ -133,6 +138,10 @@ void MeshEngine::setGainCell(IGainCell* gainCell) noexcept {
     if ((gainCell_ != nullptr) && prepared_) {
         prepareCell();
     }
+}
+
+void MeshEngine::setMono(bool mono) noexcept {
+    mono_ = mono;
 }
 
 void MeshEngine::setParams(const EngineParams& params) noexcept {
@@ -199,8 +208,8 @@ void MeshEngine::advanceBypass(const float* const* channels, int activeChannels,
     }
 }
 
-void MeshEngine::processWet(float* const* channels, int activeChannels, int offset,
-                            int numSamples) noexcept {
+void MeshEngine::processWet(float* const* channels, int activeChannels, int offset, int numSamples,
+                            const float* const* externalSidechain, int externalChannels) noexcept {
     float* audio[kMaxChannels] = {channels[0] + offset, nullptr};
     if (activeChannels >= 2) {
         audio[1] = channels[1] + offset;
@@ -217,14 +226,73 @@ void MeshEngine::processWet(float* const* channels, int activeChannels, int offs
     const int factor = factorForConfig(activeConfig_);
     const int osSamples = numSamples * factor;
 
-    // dry_os is only needed for Delta or a wet/dry blend; at 100% wet the copy
-    // is dead work in the common realtime path.
-    if (params_.global.delta || (params_.global.mix < 1.0f)) {
+    const bool listen = params_.global.sidechainListen;
+    if (!listen && (params_.global.delta || (params_.global.mix < 1.0f))) {
         // dry_os is tapped immediately after the input upsampler (ADR 0003).
         for (int ch = 0; ch < kMaxChannels; ++ch) {
             std::memcpy(dryOs_[ch].data(), os[ch],
                         sizeof(float) * static_cast<std::size_t>(osSamples));
         }
+    }
+
+    const bool mono = mono_ || (activeChannels < 2);
+    const bool midSide = (!mono) && (params_.global.topology == StereoTopology::MidSide);
+    constexpr float kMidSideScale = 0.7071067811865476f;
+    if (midSide) {
+        for (int i = 0; i < osSamples; ++i) {
+            const float left = os[0][i];
+            const float right = os[1][i];
+            os[0][i] = (left + right) * kMidSideScale;
+            os[1][i] = (left - right) * kMidSideScale;
+        }
+    }
+
+    // The cell's detector source. Internal Feedback uses the cell output; the
+    // engine supplies a buffer for Internal Feed-Forward and External.
+    const bool useSidechain = (params_.global.source == SidechainSource::External) ||
+                              (params_.global.tap == SidechainTap::FeedForward);
+    const float* sidechainPointers[kMaxChannels] = {nullptr, nullptr};
+    if (useSidechain) {
+        if (params_.global.source == SidechainSource::External) {
+            if ((externalSidechain != nullptr) && (externalSidechain[0] != nullptr)) {
+                const float* external[2] = {
+                    externalSidechain[0] + offset,
+                    ((externalChannels >= 2) && (externalSidechain[1] != nullptr))
+                        ? (externalSidechain[1] + offset)
+                        : (externalSidechain[0] + offset)};
+                float* const* externalOs =
+                    sidechainOversampler_.upsample(external, kMaxChannels, numSamples);
+                for (int ch = 0; ch < kMaxChannels; ++ch) {
+                    sanitizeBuffer(externalOs[ch], osSamples);
+                }
+                if (midSide) {
+                    for (int i = 0; i < osSamples; ++i) {
+                        sidechainOs_[0][static_cast<std::size_t>(i)] =
+                            (externalOs[0][i] + externalOs[1][i]) * kMidSideScale;
+                        sidechainOs_[1][static_cast<std::size_t>(i)] =
+                            (externalOs[0][i] - externalOs[1][i]) * kMidSideScale;
+                    }
+                } else {
+                    for (int i = 0; i < osSamples; ++i) {
+                        sidechainOs_[0][static_cast<std::size_t>(i)] = externalOs[0][i];
+                        sidechainOs_[1][static_cast<std::size_t>(i)] = externalOs[1][i];
+                    }
+                }
+            } else {
+                // Disconnected external bus: a silent key must produce 0 dB GR.
+                for (int ch = 0; ch < kMaxChannels; ++ch) {
+                    std::fill_n(sidechainOs_[ch].begin(), osSamples, 0.0f);
+                }
+            }
+        } else {
+            // Internal feed-forward senses the post-matrix cell input.
+            for (int ch = 0; ch < kMaxChannels; ++ch) {
+                std::memcpy(sidechainOs_[ch].data(), os[ch],
+                            sizeof(float) * static_cast<std::size_t>(osSamples));
+            }
+        }
+        sidechainPointers[0] = sidechainOs_[0].data();
+        sidechainPointers[1] = sidechainOs_[1].data();
     }
 
     const float color = params_.global.thdColor;
@@ -236,31 +304,58 @@ void MeshEngine::processWet(float* const* channels, int activeChannels, int offs
         GainCellBlock block{};
         block.numSamples = osSamples;
         block.detectorLink = params_.global.detectorLink;
+        block.mono = mono;
         block.audio[0] = os[0];
         block.audio[1] = os[1];
-        // Internal detector: the cell sees the processed audio as its key input.
-        block.sidechain[0] = os[0];
-        block.sidechain[1] = os[1];
+        block.sidechain[0] = sidechainPointers[0];
+        block.sidechain[1] = sidechainPointers[1];
+        block.listen[0] = listen ? listenOs_[0].data() : nullptr;
+        block.listen[1] = listen ? listenOs_[1].data() : nullptr;
         gainCell_->process(block);
     }
 
-    if (chainActive_ && (color > 0.0f)) {
-        outputStage_.process(os[0], os[1], osSamples, color);
-        outputTransformer_.process(os[0], os[1], osSamples, color);
-    }
-
-    const float mix = std::clamp(params_.global.mix, 0.0f, 1.0f);
-    if (params_.global.delta) {
+    if (listen) {
+        // Monitor the conditioned key with no output stage and no further GR.
         for (int ch = 0; ch < kMaxChannels; ++ch) {
+            std::memcpy(os[ch], listenOs_[ch].data(),
+                        sizeof(float) * static_cast<std::size_t>(osSamples));
+        }
+        if (midSide) {
             for (int i = 0; i < osSamples; ++i) {
-                os[ch][i] -= dryOs_[ch][static_cast<std::size_t>(i)];
+                const float mid = os[0][i];
+                const float side = os[1][i];
+                os[0][i] = (mid + side) * kMidSideScale;
+                os[1][i] = (mid - side) * kMidSideScale;
             }
         }
-    } else if (mix < 1.0f) {
-        const float dryGain = 1.0f - mix;
-        for (int ch = 0; ch < kMaxChannels; ++ch) {
+    } else {
+        if (chainActive_ && (color > 0.0f)) {
+            outputStage_.process(os[0], os[1], osSamples, color);
+            outputTransformer_.process(os[0], os[1], osSamples, color);
+        }
+        if (midSide) {
             for (int i = 0; i < osSamples; ++i) {
-                os[ch][i] = (mix * os[ch][i]) + (dryGain * dryOs_[ch][static_cast<std::size_t>(i)]);
+                const float mid = os[0][i];
+                const float side = os[1][i];
+                os[0][i] = (mid + side) * kMidSideScale;
+                os[1][i] = (mid - side) * kMidSideScale;
+            }
+        }
+
+        const float mix = std::clamp(params_.global.mix, 0.0f, 1.0f);
+        if (params_.global.delta) {
+            for (int ch = 0; ch < kMaxChannels; ++ch) {
+                for (int i = 0; i < osSamples; ++i) {
+                    os[ch][i] -= dryOs_[ch][static_cast<std::size_t>(i)];
+                }
+            }
+        } else if (mix < 1.0f) {
+            const float dryGain = 1.0f - mix;
+            for (int ch = 0; ch < kMaxChannels; ++ch) {
+                for (int i = 0; i < osSamples; ++i) {
+                    os[ch][i] =
+                        (mix * os[ch][i]) + (dryGain * dryOs_[ch][static_cast<std::size_t>(i)]);
+                }
             }
         }
     }
@@ -310,6 +405,12 @@ void MeshEngine::applyCrossfade(float* const* channels, int activeChannels, int 
 }
 
 void MeshEngine::process(float* const* channels, int numChannels, int numSamples) noexcept {
+    processWithSidechain(channels, numChannels, nullptr, 0, numSamples);
+}
+
+void MeshEngine::processWithSidechain(float* const* channels, int numChannels,
+                                      const float* const* sidechain, int sidechainChannels,
+                                      int numSamples) noexcept {
     if ((channels == nullptr) || (numChannels <= 0) || (numSamples <= 0) ||
         (channels[0] == nullptr)) {
         return;
@@ -347,7 +448,7 @@ void MeshEngine::process(float* const* channels, int numChannels, int numSamples
         // Keep the wet path running at Mix = 0 so the cell and filters stay
         // warm; True Bypass freezes them.
         if (!trueBypass) {
-            processWet(channels, activeChannels, offset, chunk);
+            processWet(channels, activeChannels, offset, chunk, sidechain, sidechainChannels);
         }
 
         if (dryOnly) {

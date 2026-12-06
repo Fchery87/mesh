@@ -682,6 +682,7 @@ int runRender(const Options& options, std::string& error) {
 
     mesh_dsp::MeshEngine engine;
     engine.prepare(static_cast<double>(audio.sampleRate), kBlockSize);
+    engine.setMono(audio.channels == 1);
     engine.setParams(options.engineParams);
 
     mesh_render::ReferenceGainCell referenceCell;

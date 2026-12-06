@@ -17,9 +17,13 @@ namespace mesh_dsp {
 struct GainCellBlock {
     float* audio[2] = {nullptr, nullptr};
     const float* sidechain[2] = {nullptr, nullptr};
+    // Optional conditioned-key output for Sidechain Listen. When non-null the
+    // cell writes the post-EQ detector signal here for the engine to monitor.
+    float* listen[2] = {nullptr, nullptr};
     float gainReductionDb[2] = {0.0f, 0.0f};
     int numSamples = 0;
     float detectorLink = 1.0f; // 0..1 blend between the two detector channels
+    bool mono = false;         // mono bus: Ch1 controls, ignore M/S and Link
 };
 
 // Swappable gain-cell seam (ADR 0003). v1 implements VarMuCell; a future v2

@@ -19,9 +19,8 @@ namespace {
 }
 
 // Fast log10 for the per-sample detector. The exponent/mantissa split plus a
-// 6th-order ln(1+f) polynomial (|f| <= 0.414) is accurate to a few thousandths
-// of a dB, far below the ballistics tolerance, and avoids a library call on
-// every oversampled sample.
+// minimax log2 polynomial is accurate to a few thousandths of a dB and avoids
+// a library call on every oversampled sample.
 [[nodiscard]] MESH_FORCEINLINE float fastLog10(float value) noexcept {
     if (!(value > 0.0f)) {
         return -90.0f;
@@ -30,8 +29,6 @@ namespace {
     const int exponent = static_cast<int>((bits >> 23) & 0xFFu) - 127;
     const std::uint32_t mantissaBits = (bits & 0x007FFFFFu) | 0x3F800000u;
     const float m = std::bit_cast<float>(mantissaBits);
-    // Minimax log2(m) on m in [1,2), max error 1.1e-4 (0.0006 dB). Branch-free
-    // so the detector has no data-dependent misprediction.
     const float p =
         ((((-0.08001087690681494f * m + 0.6355111165203532f) * m - 2.0994022811883273f) * m +
           4.04961689258613f) *
@@ -41,14 +38,8 @@ namespace {
     return log2Value * 0.30102999566f;
 }
 
-// Closed-loop attack scale. The feedback tap doubles the attack rate at the
-// linear operating point (Color 0, ADR 0003), so a base factor of ~2 maps the
-// RC tau onto the table. The peak detector's finite bandwidth adds a roughly
-// fixed lag, which is proportionally larger for the fastest rows; this curve
-// compensates that lag and is calibrated at the spec's 10 dB steady-GR point
-// with a 10 kHz probe (see tests/dsp/ballistics_tests.cpp). It is calibrated for
-// the nominal 10 dB operating point; at very shallow GR (a few dB) the detector
-// is near its floor and the measured attack runs longer.
+// Closed-loop attack scale (ticket 03). Calibrated at the spec's 10 dB GR,
+// Color 0, 96 kHz point.
 [[nodiscard]] float loopAttackScale(float attackMs) noexcept {
     struct Point {
         float ms;
@@ -78,12 +69,8 @@ void VarMuCell::rebuild() noexcept {
     built_ = true;
 
     // Normalize against the ideal nominal slope evaluated through the same
-    // Hermite table interpolation the audio path uses. Using analyticSlope()
-    // directly left a ~2.6e-5 gain error at seed 0 because the nominal grid
-    // falls between table points, which broke the Delta null. Building the
-    // ideal table keeps seed 0 exactly unity while a non-zero seed still
-    // contributes its current-scale tolerance (the numerator is the seeded
-    // curve's slope).
+    // Hermite table interpolation the audio path uses, so seed 0 is exactly
+    // unity on the linear path.
     const float nominalGrid = -kNominalBias * kBiasVoltsPerStep;
     KorenCurve idealCurve;
     idealCurve.build(TubeParams{});
@@ -93,34 +80,39 @@ void VarMuCell::rebuild() noexcept {
 
 void VarMuCell::updateDerived() noexcept {
     driveScale_ = std::pow(10.0f, (params_.global.calibrationDbfs + 18.0f) / 20.0f);
-    thresholdDb_ = 6.0f - (3.0f * params_.channel[0].threshold);
     for (int channel = 0; channel < 2; ++channel) {
+        thresholdDb_[channel] = 6.0f - (3.0f * params_.channel[channel].threshold);
         biasGridVolts_[channel] = -params_.channel[channel].bias * kBiasVoltsPerStep;
     }
 
-    // The timing network runs in the gain-reduction domain and its output is the
-    // cell's reported GR. The feedback loop doubles the attack rate at the
-    // linear operating point (see the detector block), so the internal attack
-    // tau is scaled onto the table; release maps one-to-one.
-    const bool timingChanged = !timingReady_ || (sampleRate() != timingRate_) ||
-                               (params_.channel[0].timeConstant != timingTimeConstant_) ||
-                               (params_.channel[0].attack != timingAttack_) ||
-                               (params_.channel[0].release != timingRelease_);
+    bool timingChanged = !timingReady_ || (sampleRate() != timingRate_);
+    for (int channel = 0; (channel < 2) && !timingChanged; ++channel) {
+        timingChanged = (params_.channel[channel].timeConstant != timingTimeConstant_[channel]) ||
+                        (params_.channel[channel].attack != timingAttack_[channel]) ||
+                        (params_.channel[channel].release != timingRelease_[channel]);
+    }
     if (timingChanged) {
-        Ballistics ballistics = ballisticsFor(
-            params_.channel[0].timeConstant, params_.channel[0].attack, params_.channel[0].release);
-        ballistics.attackMs *= loopAttackScale(ballistics.attackMs);
-        timing_.prepare(sampleRate(), ballistics);
+        for (int channel = 0; channel < 2; ++channel) {
+            Ballistics ballistics =
+                ballisticsFor(params_.channel[channel].timeConstant,
+                              params_.channel[channel].attack, params_.channel[channel].release);
+            ballistics.attackMs *= loopAttackScale(ballistics.attackMs);
+            timing_[channel].prepare(sampleRate(), ballistics);
+            timingTimeConstant_[channel] = params_.channel[channel].timeConstant;
+            timingAttack_[channel] = params_.channel[channel].attack;
+            timingRelease_[channel] = params_.channel[channel].release;
+        }
         timingReady_ = true;
         timingRate_ = sampleRate();
-        timingTimeConstant_ = params_.channel[0].timeConstant;
-        timingAttack_ = params_.channel[0].attack;
-        timingRelease_ = params_.channel[0].release;
     }
 
-    for (int index = 0; index < kControlTableSize; ++index) {
-        controlTable_[index] =
-            controlVoltageForReductionDb(static_cast<float>(index) * kControlTableStepDb, 0);
+    sidechainEq_.setParams(params_.global.sidechainHpfHz, params_.global.sidechainTiltDb);
+
+    for (int channel = 0; channel < 2; ++channel) {
+        for (int index = 0; index < kControlTableSize; ++index) {
+            controlTable_[channel][index] = controlVoltageForReductionDb(
+                static_cast<float>(index) * kControlTableStepDb, channel);
+        }
     }
     updateReduction();
 }
@@ -133,7 +125,10 @@ void VarMuCell::prepare(double runRate, int /*maxBlockSize*/) {
     sampleRate_ = static_cast<float>((runRate > 0.0) ? runRate : 48000.0);
     detectorCoefficient_ =
         std::exp(-1.0f / (sampleRate_ * 0.0001f)); // 0.1 ms peak-follower release
-    detectorState_ = 0.0f;
+    tapStep_ = static_cast<float>(1.0 / (kTapCrossfadeSeconds * sampleRate_));
+    detectorState_[0] = 0.0f;
+    detectorState_[1] = 0.0f;
+    sidechainEq_.prepare(sampleRate_);
     if (!built_) {
         rebuild();
     }
@@ -141,6 +136,8 @@ void VarMuCell::prepare(double runRate, int /*maxBlockSize*/) {
 }
 
 void VarMuCell::setParams(const EngineParams& params) noexcept {
+    const SidechainTap previousTap = lastTap_;
+    const SidechainSource previousSource = lastSource_;
     params_ = params;
 
     for (ChannelParams& channel : params_.channel) {
@@ -156,6 +153,20 @@ void VarMuCell::setParams(const EngineParams& params) noexcept {
     params_.global.thdColor = std::clamp(finiteOr(params_.global.thdColor, 1.0f), 0.0f, 2.0f);
     params_.global.calibrationDbfs = std::clamp(finiteOr(params_.global.calibrationDbfs, -18.0f),
                                                 kCalibrationMinDbfs, kCalibrationMaxDbfs);
+    params_.global.sidechainHpfHz =
+        std::clamp(finiteOr(params_.global.sidechainHpfHz, 0.0f), 0.0f, kSidechainHpfMaxHz);
+    params_.global.sidechainTiltDb = std::clamp(finiteOr(params_.global.sidechainTiltDb, 0.0f),
+                                                -kSidechainTiltMaxDb, kSidechainTiltMaxDb);
+
+    const bool pathChanged =
+        (params_.global.tap != previousTap) || (params_.global.source != previousSource);
+    if (pathChanged) {
+        tapPreviousLevel_[0] = detectorState_[0];
+        tapPreviousLevel_[1] = detectorState_[1];
+        tapBlend_ = 0.0f;
+    }
+    lastTap_ = params_.global.tap;
+    lastSource_ = params_.global.source;
 
     if (!built_ || (params_.config.unitSeed != builtSeed_)) {
         rebuild();
@@ -164,30 +175,46 @@ void VarMuCell::setParams(const EngineParams& params) noexcept {
 }
 
 void VarMuCell::reset() noexcept {
-    detectorState_ = 0.0f;
-    timing_.reset();
-    controlVoltage_ = 0.0f;
+    detectorState_[0] = 0.0f;
+    detectorState_[1] = 0.0f;
+    timing_[0].reset();
+    timing_[1].reset();
+    controlVoltage_[0] = 0.0f;
+    controlVoltage_[1] = 0.0f;
+    sidechainEq_.reset();
+    tapBlend_ = 1.0f;
+    tapPreviousLevel_[0] = 0.0f;
+    tapPreviousLevel_[1] = 0.0f;
     updateReduction();
 }
 
 bool VarMuCell::isAtRest() const noexcept {
     constexpr float kRestEpsilon = 1.0e-4f;
-    return (std::fabs(detectorState_) <= kRestEpsilon) &&
-           (std::fabs(controlVoltage_) <= kRestEpsilon) && (timing_.value() <= kRestEpsilon);
+    return (std::fabs(detectorState_[0]) <= kRestEpsilon) &&
+           (std::fabs(detectorState_[1]) <= kRestEpsilon) &&
+           (std::fabs(controlVoltage_[0]) <= kRestEpsilon) &&
+           (std::fabs(controlVoltage_[1]) <= kRestEpsilon) &&
+           (timing_[0].value() <= kRestEpsilon) && (timing_[1].value() <= kRestEpsilon) &&
+           sidechainEq_.isAtRest();
 }
 
 void VarMuCell::setControlVoltage(float volts) noexcept {
     internalControl_ = false;
-    controlVoltage_ = std::clamp(finiteOr(volts, 0.0f), 0.0f, kMaxControlVolts);
+    const float clamped = std::clamp(finiteOr(volts, 0.0f), 0.0f, kMaxControlVolts);
+    controlVoltage_[0] = clamped;
+    controlVoltage_[1] = clamped;
     updateReduction();
 }
 
 void VarMuCell::setInternalControl(bool enabled) noexcept {
     internalControl_ = enabled;
     if (enabled) {
-        controlVoltage_ = 0.0f;
-        detectorState_ = 0.0f;
-        timing_.reset();
+        controlVoltage_[0] = 0.0f;
+        controlVoltage_[1] = 0.0f;
+        detectorState_[0] = 0.0f;
+        detectorState_[1] = 0.0f;
+        timing_[0].reset();
+        timing_[1].reset();
     }
     updateReduction();
 }
@@ -195,7 +222,7 @@ void VarMuCell::setInternalControl(bool enabled) noexcept {
 void VarMuCell::updateReduction() noexcept {
     for (int channel = 0; channel < 2; ++channel) {
         const float reference = curve_.slope(biasGridVolts_[channel]);
-        const float current = curve_.slope(biasGridVolts_[channel] - controlVoltage_);
+        const float current = curve_.slope(biasGridVolts_[channel] - controlVoltage_[channel]);
         reductionDb_[channel] = ((reference > 0.0f) && (current > 0.0f))
                                     ? std::max(0.0f, 20.0f * std::log10(reference / current))
                                     : 60.0f;
@@ -230,12 +257,14 @@ float VarMuCell::controlVoltageForReductionDb(float reductionDb, int channel) co
     return 0.5f * (low + high);
 }
 
-MESH_FORCEINLINE float VarMuCell::controlForReduction(float reductionDb) const noexcept {
+MESH_FORCEINLINE float VarMuCell::controlForReduction(float reductionDb,
+                                                      int channel) const noexcept {
     const float clamped = std::clamp(reductionDb, 0.0f, 32.0f);
     const float position = clamped / kControlTableStepDb;
     const int index = std::min(static_cast<int>(position), kControlTableSize - 2);
     const float fraction = position - static_cast<float>(index);
-    return (controlTable_[index] * (1.0f - fraction)) + (controlTable_[index + 1] * fraction);
+    const float* table = controlTable_[(channel == 1) ? 1 : 0];
+    return (table[index] * (1.0f - fraction)) + (table[index + 1] * fraction);
 }
 
 MESH_FORCEINLINE float VarMuCell::shapeSample(float sample, float color, float gridBase,
@@ -273,56 +302,36 @@ void VarMuCell::process(GainCellBlock& block) noexcept {
     const float balanceVolts = params_.global.balance * kBalanceVolts;
     const float color = params_.global.thdColor;
     const bool centered = (balanceVolts == 0.0f);
-    const bool sharedBias = (biasGridVolts_[0] == biasGridVolts_[1]);
+    const bool mono = block.mono;
+    const bool useSidechain = (params_.global.source == SidechainSource::External) ||
+                              (params_.global.tap == SidechainTap::FeedForward);
+    const float link = mono ? 1.0f : std::clamp(block.detectorLink, 0.0f, 1.0f);
+
     float* left = block.audio[0];
     float* right = block.audio[1];
     const bool stereo = (right != nullptr) && (right != left);
 
+    const auto shapeForChannel = [&](int channel, float sample) -> float {
+        const float gridBase = biasGridVolts_[channel] - controlVoltage_[channel];
+        const float positiveGrid = centered ? gridBase : (gridBase + balanceVolts);
+        const float slopeBase = curve_.slope(gridBase);
+        const float slopePositive = centered ? slopeBase : curve_.slope(positiveGrid);
+        const float linearGain = (slopePositive + slopeBase) * makeup_;
+        const float quiescent =
+            centered ? 0.0f : (curve_.current(positiveGrid) - curve_.current(gridBase));
+        return shapeSample(sample, color, gridBase, positiveGrid, slopeBase, slopePositive,
+                           linearGain, quiescent);
+    };
+
     for (int i = 0; i < block.numSamples; ++i) {
-        float y0 = 0.0f;
+        const bool shared = mono || (!stereo) ||
+                            ((biasGridVolts_[0] == biasGridVolts_[1]) &&
+                             (controlVoltage_[0] == controlVoltage_[1]));
+
+        float y0 = shapeForChannel(0, left[i]);
         float y1 = 0.0f;
-
-        if (sharedBias) {
-            // Both channels normally share Bias and Control Gang, so the
-            // operating point (and its table lookups) is evaluated once per
-            // sample and reused by both channels.
-            const float gridBase = biasGridVolts_[0] - controlVoltage_;
-            const float positiveGrid = centered ? gridBase : (gridBase + balanceVolts);
-            const float slopeBase = curve_.slope(gridBase);
-            const float slopePositive = centered ? slopeBase : curve_.slope(positiveGrid);
-            const float linearGain = (slopePositive + slopeBase) * makeup_;
-            // At Balance 0 the two halves are identical, so the quiescent
-            // differential current is exactly zero; skip two table lookups.
-            const float quiescent =
-                centered ? 0.0f : (curve_.current(positiveGrid) - curve_.current(gridBase));
-            y0 = shapeSample(left[i], color, gridBase, positiveGrid, slopeBase, slopePositive,
-                             linearGain, quiescent);
-            if (stereo) {
-                y1 = shapeSample(right[i], color, gridBase, positiveGrid, slopeBase, slopePositive,
-                                 linearGain, quiescent);
-            }
-        } else {
-            const float gridBase0 = biasGridVolts_[0] - controlVoltage_;
-            const float positiveGrid0 = centered ? gridBase0 : (gridBase0 + balanceVolts);
-            const float slopeBase0 = curve_.slope(gridBase0);
-            const float slopePositive0 = centered ? slopeBase0 : curve_.slope(positiveGrid0);
-            const float linearGain0 = (slopePositive0 + slopeBase0) * makeup_;
-            const float quiescent0 =
-                centered ? 0.0f : (curve_.current(positiveGrid0) - curve_.current(gridBase0));
-            y0 = shapeSample(left[i], color, gridBase0, positiveGrid0, slopeBase0, slopePositive0,
-                             linearGain0, quiescent0);
-
-            if (stereo) {
-                const float gridBase1 = biasGridVolts_[1] - controlVoltage_;
-                const float positiveGrid1 = centered ? gridBase1 : (gridBase1 + balanceVolts);
-                const float slopeBase1 = curve_.slope(gridBase1);
-                const float slopePositive1 = centered ? slopeBase1 : curve_.slope(positiveGrid1);
-                const float linearGain1 = (slopePositive1 + slopeBase1) * makeup_;
-                const float quiescent1 =
-                    centered ? 0.0f : (curve_.current(positiveGrid1) - curve_.current(gridBase1));
-                y1 = shapeSample(right[i], color, gridBase1, positiveGrid1, slopeBase1,
-                                 slopePositive1, linearGain1, quiescent1);
-            }
+        if (stereo) {
+            y1 = shared ? shapeForChannel(0, right[i]) : shapeForChannel(1, right[i]);
         }
 
         left[i] = y0;
@@ -330,23 +339,51 @@ void VarMuCell::process(GainCellBlock& block) noexcept {
             right[i] = y1;
         }
 
+        float detectorLeft = 0.0f;
+        float detectorRight = 0.0f;
+        if (useSidechain) {
+            detectorLeft = (block.sidechain[0] != nullptr) ? block.sidechain[0][i] : 0.0f;
+            detectorRight = (block.sidechain[1] != nullptr) ? block.sidechain[1][i] : 0.0f;
+        } else {
+            detectorLeft = y0;
+            detectorRight = stereo ? y1 : y0;
+        }
+        sidechainEq_.processSample(detectorLeft, detectorRight);
+        if (block.listen[0] != nullptr) {
+            block.listen[0][i] = detectorLeft;
+        }
+        if (block.listen[1] != nullptr) {
+            block.listen[1][i] = detectorRight;
+        }
+
         if (internalControl_) {
-            // Feedback tap: the detector reads the cell output.
-            const float level = stereo ? std::max(std::fabs(y0), std::fabs(y1)) : std::fabs(y0);
-            detectorState_ = std::max(level, detectorState_ * detectorCoefficient_);
-            const float levelDb = 20.0f * fastLog10(std::max(detectorState_, 1.0e-9f));
-            // Time the gain reduction itself, not the control voltage: the
-            // voltage->GR curve is nonlinear, so smoothing volts would stretch
-            // the measured attack/release away from the target table.
-            const float openLoopGr = std::clamp(levelDb - thresholdDb_, 0.0f, 32.0f);
-            // The feedback tap solves dg/dt = (L - 2g)/tau at the linear
-            // operating point (Color 0, ADR 0003), so the loop runs twice as
-            // fast as the RC tau. The internal attack tau is therefore twice
-            // the table value and the measured 10-90% time is the table value,
-            // independent of static depth. Release has no such doubling (the
-            // target is zero), so its tau maps one-to-one.
-            const float smoothedGr = timing_.process(openLoopGr);
-            controlVoltage_ = controlForReduction(smoothedGr);
+            float newLevel0 = std::fabs(detectorLeft);
+            float newLevel1 = (stereo && !mono) ? std::fabs(detectorRight) : newLevel0;
+            if (tapBlend_ < 1.0f) {
+                newLevel0 = ((1.0f - tapBlend_) * tapPreviousLevel_[0]) + (tapBlend_ * newLevel0);
+                newLevel1 = ((1.0f - tapBlend_) * tapPreviousLevel_[1]) + (tapBlend_ * newLevel1);
+                tapBlend_ = std::min(1.0f, tapBlend_ + tapStep_);
+            }
+            detectorState_[0] = std::max(newLevel0, detectorState_[0] * detectorCoefficient_);
+            if (stereo && !mono) {
+                detectorState_[1] = std::max(newLevel1, detectorState_[1] * detectorCoefficient_);
+            } else {
+                detectorState_[1] = detectorState_[0];
+            }
+
+            const float linked = std::max(detectorState_[0], detectorState_[1]);
+            const int count = (stereo && !mono) ? 2 : 1;
+            for (int channel = 0; channel < count; ++channel) {
+                const float detector = detectorState_[channel];
+                const float effective = ((1.0f - link) * detector) + (link * linked);
+                const float levelDb = 20.0f * fastLog10(std::max(effective, 1.0e-9f));
+                const float openLoopGr = std::clamp(levelDb - thresholdDb_[channel], 0.0f, 32.0f);
+                const float smoothedGr = timing_[channel].process(openLoopGr);
+                controlVoltage_[channel] = controlForReduction(smoothedGr, channel);
+            }
+            if (count == 1) {
+                controlVoltage_[1] = controlVoltage_[0];
+            }
         }
     }
 
