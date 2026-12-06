@@ -11,6 +11,7 @@ Build the static nonlinear 6386 remote-cutoff triode push-pull gain stage inside
 ## Done when
 
 - [x] A precomputed Koren 6386 plate-current transfer-curve lookup table (with transformer load line baked in and smooth cubic/Hermite interpolation) evaluates differential push-pull output `f(V_bias + v_in) - f(V_bias - v_in)` with zero transcendental calls in the inner sample loop.
+  - The load-line gain is folded into the current scale and output makeup (no per-point solve); the nonlinear transformer/output stage is ticket 05.
 - [x] Given a 1 kHz sine driven to 2 dB, 6 dB, and 15 dB GR (THD/Color = 100%, Unit Seed = 0), measured THD increases strictly monotonically across all three depths.
 - [x] Given Bias swept across 0, 5, and 10 at fixed Input and Threshold (Unit Seed = 0), static input-vs-output curves show lower onset threshold, softer initial knee transition, and steeper high-level compression ratio as Bias increases.
   - **Scope note (agreed 2026-12-05):** in ticket 02 the 6386 stage is an open-loop VCA, so this is verified in the control-voltage domain (onset and slope of gain reduction versus control voltage at Bias 0/5/10). The input-vs-output curve requires the detector and feedback loop, and is verified in ticket 03.
@@ -22,16 +23,20 @@ Build the static nonlinear 6386 remote-cutoff triode push-pull gain stage inside
 - [x] Unhappy path handled: extreme grid overdrive (+24 dBFS input or extreme Bias/Balance) clamps smoothly inside table bounds without NaN, Inf, or wraparound artifacts.
 - [x] Tests cover each item above in `mesh_dsp_tests` and `analyze.py`, and the full check suite passes.
 
-## Evidence (2026-12-05)
+## Evidence (2026-12-05, regenerated after review)
 
-- `mesh_dsp_tests` grew to 33 cases / 3768 assertions; the ticket-02 cases cover table interpolation versus the analytic curve (current error < 5e-4, slope error < 2e-4), THD monotonicity, THD/Color 0 linearity, Balance, Bias onset/steepness, seeded determinism, calibration, and +24 dBFS-class overdrive.
-- THD at 100% Color, Seed 0, -6 dBFS carrier: **0.76% at 2 dB GR, 1.15% at 6 dB, 6.13% at 15 dB** - strictly increasing (measured through `mesh_render --cell varmu`).
-- Balance at 8 dB GR: 2nd harmonic **179 dB below** the 3rd at 0%; **+11.3 dB (+100%) / +12.4 dB (-100%)** (the offset trims one half of the push-pull pair only, which is what reintroduces even harmonics).
-- Bias 0/5/10 (control-voltage domain, relative to each bias's own rest gain): onset **6.5 / 3.5 / 1.5 V**, steepness rising **0.89 -> 1.14 -> 2.00 dB/V**.
-- Unit Seed: 101 and 202 both land within 0.3 dB GR of the ideal curve, 3rd-harmonic level within 1.5 dB, and the same seed renders bit-identically.
-- Configuration: `mesh_render --cell varmu --reduction-db <2|6|15>` sets the static operating point; `analyze.py` now probes that capability, renders the three depths, and reports THD `ok` only when it rises strictly.
-- Table build (8193 nodes, Hermite) runs in `prepare()`/`setParams()`; `process()` performs two table reads and arithmetic per sample with no `pow`/`exp`. The transformer load-line gain is folded into the current scale and makeup rather than iterated per point; the nonlinear transformer/output stage remains ticket 05.
+- `mesh_dsp_tests` has 38 cases / 4616 assertions; the ticket-02 cases cover table interpolation versus the analytic curve over the full grid (current error < 5e-4, slope error < 2e-4), THD monotonicity, THD/Color 0 versus full-curve gain, Balance, per-channel Bias independence, Bias onset/steepness, seeded determinism at a fixed control voltage, calibration, silence DC, NaN parameters, and +24 dBFS drive through the engine.
+- THD at 100% Color, Seed 0, **-6 dBFS drive**: **0.76% at 2 dB GR, 1.15% at 6 dB, 6.13% at 15 dB**. Measured monotonic down to -18 dBFS; below roughly -20 dBFS the model is not monotonic, so monotonicity is claimed only at and above -18 dBFS. The acceptance test uses -6 dBFS.
+- Balance at 8 dB GR: 2nd harmonic **194 dB below** the 3rd at 0%; **+11.3 dB (+100%) / +12.4 dB (-100%)**. Silence with Balance at +/-100% renders exactly zero (quiescent term subtracted), so there is no static DC offset; the attack thump arrives with the dynamics in ticket 03.
+- Bias 0/5/10 (control-voltage scan, 0.1 V steps, GR relative to each bias's own rest gain): onset **6.2 / 3.4 / 1.4 V**, steepness **0.89 / 1.25 / 2.35 dB/V**.
+- Unit Seed: at a fixed ideal 8 dB control voltage, seeds 101 and 202 stay within 0.3 dB GR and 1.5 dB 3rd-harmonic level of the ideal curve; the same seed renders bit-identically. The seed perturbs cutoff, exponent, knee, and current scale; the current scale is a real gain tolerance because makeup is normalized against the ideal slope.
+- Per-channel Bias is independent: Ch1 Bias 5 / Ch2 Bias 0 produces different left and right outputs.
+- Non-finite parameters (NaN/Inf Bias, Balance, Color, Calibration, control voltage) are clamped to safe defaults and cannot index the table out of bounds.
+- +24 dBFS through `MeshEngine` (default Color, Balance 100%) stays finite and bounded; Color 100% no longer cancels at extreme grid drive.
+- Configuration: `mesh_render --cell varmu --reduction-db <2|6|15>` sets the static operating point; `analyze.py` probes two depths, measures the realized reduction, renders the three depths, and reports THD `ok` only when it rises strictly and the depths match within 0.5 dB.
+- Table build (8193 nodes, Hermite) runs in `prepare()`/`setParams()`; `process()` performs table reads and arithmetic per sample with no `pow`/`exp`. `setParams` is message-thread only.
 - Scope note: gain reduction is set by the control voltage; the detector and timing network that drive it land in ticket 03, which also verifies the input-vs-output curve and the full Time Constant Target Table.
+- Known limitation recorded for follow-up: THD monotonicity versus GR does not hold below about -20 dBFS drive with the current curve; ticket 03/05 should revisit the model if low-level coloration matters.
 
 ## Notes
 

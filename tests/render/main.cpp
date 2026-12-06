@@ -555,6 +555,10 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
         error = "--reduction-db and --control require --cell varmu";
         return false;
     }
+    if (options.reductionSpecified && options.controlSpecified) {
+        error = "--reduction-db and --control are mutually exclusive";
+        return false;
+    }
     if ((options.spec.burstMs > 0.0) && (options.spec.burstMs > options.spec.seconds * 1000.0)) {
         error = "--burst-ms cannot exceed --seconds";
         return false;

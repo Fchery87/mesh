@@ -10,12 +10,19 @@ namespace mesh_dsp {
 //
 // The cell evaluates the differential plate-current response
 //     f(vg + x) - f(vg - x)
-// of a remote-cutoff triode, where vg is the operating point set by Bias minus
-// the control voltage. Ticket 03 drives the control voltage from the
+// of a remote-cutoff triode, where vg is the per-channel operating point set by
+// Bias minus the control voltage. Ticket 03 drives the control voltage from the
 // rectified, timed sidechain; for now it is set explicitly.
 //
 // THD/Color blends between the local linear tangent (0%, no added distortion)
 // and the full curve (100%); above 100% the drive is scaled and renormalised.
+//
+// The quiescent term is subtracted from the output, so silence produces
+// silence even with Balance engaged. Balance still breaks the odd symmetry of
+// the signal path, which is what produces even harmonics and, once the timing
+// network exists, the attack thump described in the spec.
+//
+// setParams() is message-thread only: it may rebuild the curve table.
 class VarMuCell final : public IGainCell {
 public:
     void prepare(double runRate, int maxBlockSize) override;
@@ -28,16 +35,20 @@ public:
     void setControlVoltage(float volts) noexcept;
     [[nodiscard]] float controlVoltage() const noexcept { return controlVoltage_; }
 
-    // Control voltage that produces a requested static gain reduction.
-    [[nodiscard]] float controlVoltageForReductionDb(float reductionDb) const noexcept;
+    // Control voltage that produces a requested static gain reduction on the
+    // given channel's operating point.
+    [[nodiscard]] float controlVoltageForReductionDb(float reductionDb,
+                                                     int channel = 0) const noexcept;
 
-    // Current static gain reduction implied by Bias and the control voltage.
-    [[nodiscard]] float gainReductionDb() const noexcept;
+    // Static gain reduction implied by Bias and the control voltage. The
+    // reference is each channel's own rest gain at that Bias.
+    [[nodiscard]] float gainReductionDb(int channel = 0) const noexcept;
 
     [[nodiscard]] const KorenCurve& curve() const noexcept { return curve_; }
 
 private:
     void rebuild() noexcept;
+    void updateReduction() noexcept;
 
     static constexpr float kBiasVoltsPerStep = 1.0f;
     static constexpr float kBalanceVolts = 4.0f;
@@ -47,11 +58,11 @@ private:
 
     KorenCurve curve_{};
     EngineParams params_{};
-    float sampleRate_ = 48000.0f;
-    float biasGridVolts_ = -kNominalBias * kBiasVoltsPerStep;
+    float biasGridVolts_[2] = {-kNominalBias * kBiasVoltsPerStep, -kNominalBias* kBiasVoltsPerStep};
     float makeup_ = 1.0f;
     float driveScale_ = 1.0f;
     float controlVoltage_ = 0.0f;
+    float reductionDb_[2] = {0.0f, 0.0f};
     int builtSeed_ = 0;
     bool built_ = false;
 };

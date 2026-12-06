@@ -5,8 +5,8 @@
 namespace mesh_render {
 
 // Deterministic gain cell used ONLY to validate the analysis rig's step
-// measurement end to end (mesh_render --test-cell rc1). It is not part of the
-// DSP core and applies no coloration.
+// measurement end to end (mesh_render --cell rc1). It is not part of the DSP
+// core and applies no coloration.
 //
 // Profile: 10 dB steady reduction, 10-90% attack in 0.2 ms, 63.2% release
 // recovery in 0.3 s - the RC1 row of the Time Constant Target Table.

@@ -18,10 +18,8 @@ void MeshEngine::prepare(double sampleRate, int maxBlockSize) {
     prepared_ = true;
 
     if (gainCell_ != nullptr) {
-        // The cell is prepared with the rate it will actually be called at.
-        // Today that is the base rate; ticket 03 inserts the oversampler and
-        // this call becomes base x factor.
         gainCell_->prepare(sampleRate_, maxBlockSize_);
+        gainCell_->setParams(params_);
         gainCell_->reset();
     }
 }

@@ -26,10 +26,10 @@ private:
     std::uint32_t state_;
 };
 
-constexpr float kToleranceCutoffVolts = 0.25f;
-constexpr float kToleranceExponent = 0.012f;
-constexpr float kToleranceKneeVolts = 0.6f;
-constexpr float kToleranceScale = 0.02f;
+constexpr float kToleranceCutoffVolts = 0.10f;
+constexpr float kToleranceExponent = 0.005f;
+constexpr float kToleranceKneeVolts = 0.3f;
+constexpr float kToleranceScale = 0.01f;
 
 } // namespace
 
@@ -82,11 +82,17 @@ void KorenCurve::build(const TubeParams& params) noexcept {
 }
 
 float KorenCurve::indexOf(float gridVolts) const noexcept {
+    if (!std::isfinite(gridVolts)) {
+        return 0.0f;
+    }
     const float position = (gridVolts - kGridMinVolts) / stepVolts_;
     return std::clamp(position, 0.0f, static_cast<float>(kTableSize - 1));
 }
 
 float KorenCurve::current(float gridVolts) const noexcept {
+    if (!std::isfinite(gridVolts)) {
+        return 0.0f;
+    }
     const float position = indexOf(gridVolts);
     const int index = std::min(static_cast<int>(position), kTableSize - 2);
     const float t = position - static_cast<float>(index);
@@ -106,6 +112,9 @@ float KorenCurve::current(float gridVolts) const noexcept {
 }
 
 float KorenCurve::slope(float gridVolts) const noexcept {
+    if (!std::isfinite(gridVolts)) {
+        return 0.0f;
+    }
     const float position = indexOf(gridVolts);
     const int index = std::min(static_cast<int>(position), kTableSize - 2);
     const float t = position - static_cast<float>(index);

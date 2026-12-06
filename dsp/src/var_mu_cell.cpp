@@ -4,22 +4,27 @@
 #include <cmath>
 
 namespace mesh_dsp {
+namespace {
+
+[[nodiscard]] float finiteOr(float value, float fallback) noexcept {
+    return std::isfinite(value) ? value : fallback;
+}
+
+} // namespace
 
 void VarMuCell::rebuild() noexcept {
     curve_.build(seededParams(params_.config.unitSeed));
     builtSeed_ = params_.config.unitSeed;
     built_ = true;
 
-    // Unity small-signal gain from a full-scale sample to the output at the
-    // nominal Bias: the drive voltage is (sample * kDriveVoltsPerUnit).
+    // Normalize against the IDEAL nominal slope, not the seeded one, so the
+    // seeded current scale is a real gain tolerance instead of cancelling out.
     const float nominalGrid = -kNominalBias * kBiasVoltsPerStep;
-    const float referenceSlope = curve_.slope(nominalGrid);
-    makeup_ =
-        (referenceSlope > 0.0f) ? (1.0f / (2.0f * referenceSlope * kDriveVoltsPerUnit)) : 0.0f;
+    const float idealSlope = KorenCurve::analyticSlope(nominalGrid, TubeParams{});
+    makeup_ = (idealSlope > 0.0f) ? (1.0f / (2.0f * idealSlope * kDriveVoltsPerUnit)) : 0.0f;
 }
 
-void VarMuCell::prepare(double runRate, int /*maxBlockSize*/) {
-    sampleRate_ = (runRate > 0.0) ? static_cast<float>(runRate) : 48000.0f;
+void VarMuCell::prepare(double /*runRate*/, int /*maxBlockSize*/) {
     if (!built_) {
         rebuild();
     }
@@ -27,47 +32,72 @@ void VarMuCell::prepare(double runRate, int /*maxBlockSize*/) {
 
 void VarMuCell::setParams(const EngineParams& params) noexcept {
     params_ = params;
-    driveScale_ = std::pow(10.0f, (params.global.calibrationDbfs + 18.0f) / 20.0f);
-    biasGridVolts_ = -params.channel[0].bias * kBiasVoltsPerStep;
-    if (!built_ || (params.config.unitSeed != builtSeed_)) {
+
+    // Parameters arrive from plugin state; reject non-finite values so a
+    // corrupt state blob cannot index the table out of bounds.
+    for (ChannelParams& channel : params_.channel) {
+        channel.bias = std::clamp(finiteOr(channel.bias, 5.0f), kBiasMin, kBiasMax);
+        channel.threshold =
+            std::clamp(finiteOr(channel.threshold, 0.0f), kThresholdMin, kThresholdMax);
+        channel.inputDb = std::clamp(finiteOr(channel.inputDb, 0.0f), kInputMinDb, kInputMaxDb);
+        channel.outputDb = std::clamp(finiteOr(channel.outputDb, 0.0f), kOutputMinDb, kOutputMaxDb);
+    }
+    params_.global.balance = std::clamp(finiteOr(params_.global.balance, 0.0f), -1.0f, 1.0f);
+    params_.global.thdColor = std::clamp(finiteOr(params_.global.thdColor, 1.0f), 0.0f, 2.0f);
+    params_.global.calibrationDbfs = std::clamp(finiteOr(params_.global.calibrationDbfs, -18.0f),
+                                                kCalibrationMinDbfs, kCalibrationMaxDbfs);
+
+    driveScale_ = std::pow(10.0f, (params_.global.calibrationDbfs + 18.0f) / 20.0f);
+    for (int channel = 0; channel < 2; ++channel) {
+        biasGridVolts_[channel] = -params_.channel[channel].bias * kBiasVoltsPerStep;
+    }
+
+    if (!built_ || (params_.config.unitSeed != builtSeed_)) {
         rebuild();
+    }
+    updateReduction();
+}
+
+void VarMuCell::updateReduction() noexcept {
+    for (int channel = 0; channel < 2; ++channel) {
+        const float reference = curve_.slope(biasGridVolts_[channel]);
+        const float current = curve_.slope(biasGridVolts_[channel] - controlVoltage_);
+        reductionDb_[channel] = ((reference > 0.0f) && (current > 0.0f))
+                                    ? std::max(0.0f, 20.0f * std::log10(reference / current))
+                                    : 60.0f;
     }
 }
 
 void VarMuCell::reset() noexcept {
     controlVoltage_ = 0.0f;
+    updateReduction();
 }
 
 void VarMuCell::setControlVoltage(float volts) noexcept {
-    controlVoltage_ = std::clamp(volts, 0.0f, kMaxControlVolts);
+    controlVoltage_ = std::clamp(finiteOr(volts, 0.0f), 0.0f, kMaxControlVolts);
+    updateReduction();
 }
 
-float VarMuCell::gainReductionDb() const noexcept {
-    const float reference = curve_.slope(biasGridVolts_);
-    const float current = curve_.slope(biasGridVolts_ - controlVoltage_);
-    if ((reference <= 0.0f) || (current <= 0.0f)) {
-        return 60.0f;
-    }
-    return std::max(0.0f, 20.0f * std::log10(reference / current));
+float VarMuCell::gainReductionDb(int channel) const noexcept {
+    return reductionDb_[(channel == 1) ? 1 : 0];
 }
 
-float VarMuCell::controlVoltageForReductionDb(float reductionDb) const noexcept {
-    if (reductionDb <= 0.0f) {
+float VarMuCell::controlVoltageForReductionDb(float reductionDb, int channel) const noexcept {
+    if (!std::isfinite(reductionDb) || (reductionDb <= 0.0f)) {
         return 0.0f;
     }
-    const float reference = curve_.slope(biasGridVolts_);
+    const int index = (channel == 1) ? 1 : 0;
+    const float reference = curve_.slope(biasGridVolts_[index]);
     if (reference <= 0.0f) {
         return kMaxControlVolts;
     }
     const float target = reference * std::pow(10.0f, -reductionDb / 20.0f);
 
-    // Transconductance falls monotonically as the control voltage moves the
-    // grid toward cutoff over the usable range.
     float low = 0.0f;
     float high = kMaxControlVolts;
     for (int iteration = 0; iteration < 60; ++iteration) {
         const float mid = 0.5f * (low + high);
-        if (curve_.slope(biasGridVolts_ - mid) > target) {
+        if (curve_.slope(biasGridVolts_[index] - mid) > target) {
             low = mid;
         } else {
             high = mid;
@@ -81,46 +111,49 @@ void VarMuCell::process(GainCellBlock& block) noexcept {
         return;
     }
 
-    const float balanceVolts = std::clamp(params_.global.balance, -1.0f, 1.0f) * kBalanceVolts;
-    const float gridBase = biasGridVolts_ - controlVoltage_;
-    // Balance trims one half of the push-pull pair only, which breaks the odd
-    // symmetry and reintroduces even harmonics and DC offset (the control-
-    // voltage thump the spec describes).
-    const float positiveGrid = gridBase + balanceVolts;
-    const float color = std::clamp(params_.global.thdColor, 0.0f, 2.0f);
-    const float slopePositive = curve_.slope(positiveGrid);
-    const float slopeNegative = curve_.slope(gridBase);
-    const float linearGain = (slopePositive + slopeNegative) * makeup_;
-
-    const float referenceSlope = curve_.slope(biasGridVolts_);
-    const float operatingSlope = 0.5f * (slopePositive + slopeNegative);
-    const float reductionDb =
-        ((referenceSlope > 0.0f) && (operatingSlope > 0.0f))
-            ? std::max(0.0f, 20.0f * std::log10(referenceSlope / operatingSlope))
-            : 60.0f;
-    block.gainReductionDb[0] = reductionDb;
-    block.gainReductionDb[1] = reductionDb;
+    const float balanceVolts = params_.global.balance * kBalanceVolts;
+    const float color = params_.global.thdColor;
 
     for (int channel = 0; channel < 2; ++channel) {
         float* samples = block.audio[channel];
         if (samples == nullptr) {
+            block.gainReductionDb[channel] = 0.0f;
             continue;
         }
+
+        const float gridBase = biasGridVolts_[channel] - controlVoltage_;
+        const float positiveGrid = gridBase + balanceVolts;
+        const float slopePositive = curve_.slope(positiveGrid);
+        const float slopeBase = curve_.slope(gridBase);
+        const float linearGain = (slopePositive + slopeBase) * makeup_;
+
+        // Subtract the quiescent differential term: silence stays silent even
+        // with Balance engaged, and only the signal-dependent asymmetry (the
+        // even harmonics and, later, the thump) remains.
+        const float quiescent = curve_.current(positiveGrid) - curve_.current(gridBase);
+
+        block.gainReductionDb[channel] = reductionDb_[channel];
+
         for (int i = 0; i < block.numSamples; ++i) {
             const float x = samples[i] * driveScale_ * kDriveVoltsPerUnit;
 
             float y = 0.0f;
             if (color <= 0.0f) {
-                // Local linear tangent: exact gain reduction, zero harmonics.
+                // Local linear tangent: exact gain reduction, zero harmonics,
+                // and zero at silence by construction.
                 y = linearGain * x;
-            } else if (color <= 1.0f) {
-                const float full = curve_.current(positiveGrid + x) - curve_.current(gridBase - x);
-                const float linear = (slopePositive * x) + (slopeNegative * x);
-                y = (linear + (color * (full - linear))) * makeup_;
             } else {
-                const float driven = color * x;
-                y = (curve_.current(positiveGrid + driven) - curve_.current(gridBase - driven)) /
-                    color * makeup_;
+                const float driven = (color <= 1.0f) ? x : (color * x);
+                const float full = curve_.current(positiveGrid + driven) -
+                                   curve_.current(gridBase - driven) - quiescent;
+                if (color <= 1.0f) {
+                    // (1 - color) * linear + color * full avoids the catastrophic
+                    // cancellation of linear + (full - linear) at color = 1.
+                    const float linear = (slopePositive + slopeBase) * x;
+                    y = (((1.0f - color) * linear) + (color * full)) * makeup_;
+                } else {
+                    y = (full / color) * makeup_;
+                }
             }
             samples[i] = y;
         }

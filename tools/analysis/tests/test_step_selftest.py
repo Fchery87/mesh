@@ -1,9 +1,9 @@
 """End-to-end validation of the step metric against a known gain trajectory.
 
 Requires a built mesh_render binary in MESH_RENDERER (set by CTest). The
-reference cell (--test-cell rc1) applies the RC1 target: 10 dB steady
-reduction, 10-90% attack in 0.2 ms, 63.2% release recovery in 0.3 s. If the
-measurement cannot recover those numbers, the step metric is wrong.
+reference cell (--cell rc1) applies the RC1 target: 10 dB steady reduction,
+10-90% attack in 0.2 ms, 63.2% release recovery in 0.3 s. If the measurement
+cannot recover those numbers, the step metric is wrong.
 """
 
 from __future__ import annotations

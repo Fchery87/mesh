@@ -7,14 +7,12 @@ namespace mesh_dsp {
 
 // Parameters of a Koren-style remote-cutoff triode characteristic.
 //
-// The plate current is
-//     I(vg) = e^Ex / Kg1 * (1 - exp(-e / Kvb)),   e = max(vg + V0, 0)
-// where V0 is the grid voltage that reaches cutoff, Ex the shape exponent,
-// Kvb the soft-knee width that gives the gradual remote-cutoff turn-on, and
-// Kg1 the current scale. The transformer load line is folded into Kg1 and the
-// output makeup, so the table is one-dimensional in grid volts.
+// This is the Koren soft-knee form: a power law e^Ex / Kg1 multiplied by a
+// gradual turn-on (1 - exp(-e / Kvb)). e = max(vg + cutoffVolts, 0), so the
+// stage reaches cutoff at vg = -cutoffVolts. No plate-voltage term is included
+// yet; transformer/output saturation is ticket 05.
 struct TubeParams {
-    float cutoffVolts = 16.0f; // V0
+    float cutoffVolts = 16.0f; // grid volts below zero that reach cutoff (-V0)
     float exponent = 1.3f;     // Ex
     float kneeVolts = 8.0f;    // Kvb
     float scale = 43.6f;       // Kg1

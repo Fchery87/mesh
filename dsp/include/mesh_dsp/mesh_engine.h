@@ -37,6 +37,8 @@ public:
     [[nodiscard]] bool isPrepared() const noexcept { return prepared_; }
 
     [[nodiscard]] const EngineParams& params() const noexcept { return params_; }
+    // Message thread only: forwards to the installed cell, which may rebuild
+    // state. Never call this from process().
     void setParams(const EngineParams& params) noexcept;
 
     // Audio thread. `channels` holds 1 (mono) or 2 (stereo) pointers of

@@ -98,6 +98,19 @@ if(MESH_UV_EXECUTABLE)
             --locked --group dev pytest -q
             "${PROJECT_SOURCE_DIR}/tools/analysis/tests/test_step_selftest.py"
     )
+    # Run the full measurement rig against the built renderer; any spec
+    # threshold failure fails the check suite.
+    add_test(NAME mesh_analysis_report
+        COMMAND ${CMAKE_COMMAND} -E env
+            ${MESH_UV_EXECUTABLE} run
+            --project "${PROJECT_SOURCE_DIR}/tools/analysis"
+            --locked python
+            "${PROJECT_SOURCE_DIR}/tools/analysis/analyze.py"
+            --renderer $<TARGET_FILE:mesh_render>
+            --quick
+            --outdir "${CMAKE_CURRENT_BINARY_DIR}/analysis-report"
+    )
+    set_tests_properties(mesh_analysis_report PROPERTIES TIMEOUT 600)
 else()
     message(STATUS "uv not found; skipping mesh_analysis_unit CTest")
 endif()

@@ -557,8 +557,22 @@ def measure_thd(
             extra={"thd_percent": thd_percent},
         )
 
-    results: list[tuple[float, float]] = []
+    results: list[tuple[float, float, float]] = []
     for reduction in (2.0, 6.0, 15.0):
+        probe = (
+            "--signal", "sine",
+            "--db", "-40",
+            "--freq", str(fundamental_hz),
+            "--seconds", "0.5",
+            "--rate", str(rate),
+            "--cell", "varmu",
+        )
+        dry = renderer.render(f"thd_ref_{reduction:g}", *probe, "--reduction-db", "0")
+        controlled = renderer.render(
+            f"thd_ref_{reduction:g}_wet", *probe, "--reduction-db", str(reduction)
+        )
+        measured_reduction = amplitude_to_db(rms(dry)) - amplitude_to_db(rms(controlled))
+
         samples = renderer.render(
             f"thd_{reduction:g}",
             *common,
@@ -567,7 +581,7 @@ def measure_thd(
         )
         signal = mono(samples)[int(0.1 * rate) :]
         thd_percent, _, harmonic_frequencies = _thd_percent(signal, rate, fundamental_hz)
-        results.append((reduction, thd_percent))
+        results.append((reduction, thd_percent, measured_reduction))
 
         window = windows.blackmanharris(min(signal.size, int(0.5 * rate)))
         magnitudes = 2.0 * np.abs(np.fft.rfft(signal[: window.size] * window)) / float(np.sum(window))
@@ -580,7 +594,8 @@ def measure_thd(
         )
 
     monotonic = all(results[index][1] < results[index + 1][1] for index in range(len(results) - 1))
-    audible = all(value > 0.1 for _, value in results)
+    audible = all(value > 0.1 for _, value, _ in results)
+    depths_match = all(abs(measured - requested) <= 0.5 for requested, _, measured in results)
     axis.set_xlabel("Frequency (Hz)")
     axis.set_ylabel("Amplitude (dBFS)")
     axis.set_title("THD spectrum at 2/6/15 dB gain reduction, 1 kHz")
@@ -590,16 +605,27 @@ def measure_thd(
     axis.legend(loc="upper right")
     plot = save_figure(figure, outdir, "thd_spectrum.png")
 
-    detail = ", ".join(f"{gr:g} dB -> {thd:.2f}%" for gr, thd in results)
+    detail = ", ".join(
+        f"{gr:g} dB (measured {measured:+.2f}) -> {thd:.2f}%"
+        for gr, thd, measured in results
+    )
     return Metric(
         name="THD spectrum",
-        status="ok" if (monotonic and audible) else "fail",
+        status="ok" if (monotonic and audible and depths_match) else "fail",
         value=finite(results[-1][1]),
         unit="% THD at 15 dB GR",
-        detail=f"THD rises with gain reduction: {detail}",
-        threshold="strictly increasing at 2/6/15 dB GR",
+        detail=(
+            f"THD rises with gain reduction at the -6 dBFS drive level: {detail}. "
+            "Monotonicity is measured down to -18 dBFS; below that the model is not claimed."
+        ),
+        threshold="strictly increasing at 2/6/15 dB GR, measured depth +/-0.5 dB",
         plot=plot,
-        extra={"thd_by_reduction": [{"gr_db": gr, "thd_percent": thd} for gr, thd in results]},
+        extra={
+            "thd_by_reduction": [
+                {"gr_db": gr, "measured_gr_db": measured, "thd_percent": thd}
+                for gr, thd, measured in results
+            ]
+        },
     )
 
 
@@ -942,8 +968,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         capabilities = {
             "gain reduction (threshold)": renderer.flag_has_effect(("--threshold", "10"), probe),
+            # Two depths must differ from each other; a cell that ignores the
+            # request but colors the signal would otherwise look "honored".
             "static gain reduction (cell)": renderer.flag_has_effect(
-                ("--cell", "varmu", "--reduction-db", "15"), probe
+                ("--reduction-db", "15"),
+                (*probe, "--cell", "varmu", "--reduction-db", "2"),
             ),
             "parallel mix": renderer.flag_has_effect(("--mix", "0"), probe),
             "delta": renderer.flag_has_effect(("--delta",), probe),
@@ -989,6 +1018,10 @@ def main(argv: list[str] | None = None) -> int:
     for metric in metrics:
         value = "-" if metric.value is None else f"{metric.value:.3f}"
         print(f"  {metric.status:8s} {metric.name}: {value} {metric.unit}")
+    failures = sum(1 for metric in metrics if metric.status == "fail")
+    if failures:
+        print(f"error: {failures} metric(s) failed their spec threshold", file=sys.stderr)
+        return 1
     return 0
 
 

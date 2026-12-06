@@ -9,6 +9,7 @@
 #include <doctest/doctest.h>
 
 #include "mesh_dsp/koren_curve.h"
+#include "mesh_dsp/mesh_engine.h"
 #include "mesh_dsp/var_mu_cell.h"
 
 namespace {
@@ -104,8 +105,8 @@ TEST_CASE("Koren table interpolation tracks the analytic curve") {
 
     double worstCurrent = 0.0;
     double worstSlope = 0.0;
-    for (float grid = mesh_dsp::KorenCurve::kGridMinVolts + 0.5f;
-         grid < mesh_dsp::KorenCurve::kGridMaxVolts - 0.5f; grid += 0.01f) {
+    for (float grid = mesh_dsp::KorenCurve::kGridMinVolts;
+         grid <= mesh_dsp::KorenCurve::kGridMaxVolts; grid += 0.01f) {
         const double expectedCurrent = mesh_dsp::KorenCurve::analyticCurrent(grid, curve.params());
         const double expectedSlope = mesh_dsp::KorenCurve::analyticSlope(grid, curve.params());
         worstCurrent = std::max(worstCurrent, std::abs(curve.current(grid) - expectedCurrent));
@@ -113,6 +114,8 @@ TEST_CASE("Koren table interpolation tracks the analytic curve") {
     }
     CHECK(worstCurrent < 5.0e-4);
     CHECK(worstSlope < 2.0e-4);
+    CHECK(std::isfinite(curve.current(std::numeric_limits<float>::quiet_NaN())));
+    CHECK(std::isfinite(curve.slope(std::numeric_limits<float>::infinity())));
 }
 
 TEST_CASE("THD rises strictly with gain reduction") {
@@ -198,40 +201,123 @@ TEST_CASE("Bias moves the compression onset earlier in the control domain") {
 
     // Higher Bias already sits closer to cutoff, so compression starts at a
     // lower control voltage and reaches a given depth with less control swing.
-    REQUIRE(onsetVolts[0] >= onsetVolts[1]);
-    REQUIRE(onsetVolts[1] >= onsetVolts[2]);
-    REQUIRE(steepness[2] >= steepness[1]);
-    REQUIRE(steepness[1] >= steepness[0]);
+    // Strict margins so a Bias no-op fails.
+    REQUIRE(onsetVolts[0] > onsetVolts[1] + 0.1);
+    REQUIRE(onsetVolts[1] > onsetVolts[2] + 0.1);
+    REQUIRE(steepness[2] > steepness[1] + 0.05);
+    REQUIRE(steepness[1] > steepness[0] + 0.05);
 }
 
-TEST_CASE("Unit Seed is deterministic and bounded") {
+TEST_CASE("Unit Seed is deterministic and bounded at a fixed operating point") {
     mesh_dsp::EngineParams params = defaultParams();
 
-    auto render = [&](std::int32_t seed) {
+    // Solve the ideal control voltage once, then hold it fixed for every seed.
+    mesh_dsp::VarMuCell idealCell;
+    idealCell.prepare(kRate, kBlock);
+    idealCell.setParams(params);
+    const float controlVolts = idealCell.controlVoltageForReductionDb(8.0f);
+    idealCell.setControlVoltage(controlVolts);
+
+    auto renderAtFixedControl = [&](std::int32_t seed, std::vector<float>& output) {
         params.config.unitSeed = seed;
         mesh_dsp::VarMuCell cell;
         cell.prepare(kRate, kBlock);
         cell.setParams(params);
-        cell.setControlVoltage(cell.controlVoltageForReductionDb(8.0f));
-        return std::make_pair(renderSine(cell, -6.0), cell.gainReductionDb());
+        cell.setControlVoltage(controlVolts);
+        output = renderSine(cell, -6.0);
+        return cell;
     };
 
-    const auto ideal = render(0);
-    const auto first = render(101);
-    const auto repeat = render(101);
-    const auto second = render(202);
+    std::vector<float> idealOutput;
+    const mesh_dsp::VarMuCell ideal = renderAtFixedControl(0, idealOutput);
+    const double idealReduction = ideal.gainReductionDb(0);
+    const double idealThird = toDb(analyse(idealOutput).harmonic3);
 
-    REQUIRE(first.first == repeat.first); // identical seed, bit-identical render
-    REQUIRE(std::abs(first.second - ideal.second) <= 0.3);
-    REQUIRE(std::abs(second.second - ideal.second) <= 0.3);
+    std::vector<float> firstOutput;
+    std::vector<float> repeatOutput;
+    std::vector<float> secondOutput;
+    const mesh_dsp::VarMuCell first = renderAtFixedControl(101, firstOutput);
+    const mesh_dsp::VarMuCell repeat = renderAtFixedControl(101, repeatOutput);
+    const mesh_dsp::VarMuCell second = renderAtFixedControl(202, secondOutput);
 
-    const double idealThird = toDb(analyse(ideal.first).harmonic3);
-    const double firstThird = toDb(analyse(first.first).harmonic3);
-    const double secondThird = toDb(analyse(second.first).harmonic3);
-    CHECK(std::abs(firstThird - idealThird) < 1.5);
-    CHECK(std::abs(secondThird - idealThird) < 1.5);
+    REQUIRE(firstOutput == repeatOutput); // same seed, bit-identical render
+    REQUIRE(std::abs(first.gainReductionDb(0) - idealReduction) <= 0.3);
+    REQUIRE(std::abs(second.gainReductionDb(0) - idealReduction) <= 0.3);
+    CHECK(std::abs(toDb(analyse(firstOutput).harmonic3) - idealThird) < 1.5);
+    CHECK(std::abs(toDb(analyse(secondOutput).harmonic3) - idealThird) < 1.5);
+    CHECK(firstOutput != secondOutput); // different seeds differ
+}
 
-    REQUIRE_FALSE(first.first == second.first); // different seeds differ
+TEST_CASE("Ch2 Bias is independent of Ch1") {
+    mesh_dsp::EngineParams params = defaultParams();
+    params.channel[0].bias = 5.0f;
+    params.channel[1].bias = 0.0f;
+
+    mesh_dsp::VarMuCell cell;
+    cell.prepare(kRate, kBlock);
+    cell.setParams(params);
+
+    std::vector<float> left(64, 0.1f);
+    std::vector<float> right(64, 0.1f);
+    mesh_dsp::GainCellBlock block{};
+    block.numSamples = 64;
+    block.audio[0] = left.data();
+    block.audio[1] = right.data();
+    cell.process(block);
+
+    CHECK(left[0] != right[0]);
+}
+
+TEST_CASE("Silence stays silent with Balance engaged") {
+    mesh_dsp::EngineParams params = defaultParams();
+    params.global.balance = 1.0f;
+
+    mesh_dsp::VarMuCell cell;
+    cell.prepare(kRate, kBlock);
+    cell.setParams(params);
+
+    std::vector<float> left(64, 0.0f);
+    std::vector<float> right(64, 0.0f);
+    mesh_dsp::GainCellBlock block{};
+    block.numSamples = 64;
+    block.audio[0] = left.data();
+    block.audio[1] = right.data();
+    cell.process(block);
+
+    for (int i = 0; i < 64; ++i) {
+        REQUIRE(std::abs(left[static_cast<std::size_t>(i)]) < 1.0e-6f);
+        REQUIRE(std::abs(right[static_cast<std::size_t>(i)]) < 1.0e-6f);
+    }
+}
+
+TEST_CASE("Non-finite parameters are rejected without touching the table") {
+    mesh_dsp::EngineParams params = defaultParams();
+    params.channel[0].bias = std::numeric_limits<float>::quiet_NaN();
+    params.channel[1].bias = std::numeric_limits<float>::infinity();
+    params.global.balance = std::numeric_limits<float>::quiet_NaN();
+    params.global.thdColor = std::numeric_limits<float>::quiet_NaN();
+    params.global.calibrationDbfs = std::numeric_limits<float>::quiet_NaN();
+
+    mesh_dsp::VarMuCell cell;
+    cell.prepare(kRate, kBlock);
+    cell.setParams(params);
+    cell.setControlVoltage(std::numeric_limits<float>::quiet_NaN());
+
+    std::vector<float> left(64, 0.25f);
+    std::vector<float> right(64, -0.25f);
+    mesh_dsp::GainCellBlock block{};
+    block.numSamples = 64;
+    block.audio[0] = left.data();
+    block.audio[1] = right.data();
+    cell.process(block);
+
+    for (const float value : left) {
+        REQUIRE(std::isfinite(value));
+    }
+    for (const float value : right) {
+        REQUIRE(std::isfinite(value));
+    }
+    CHECK(std::abs(cell.controlVoltage()) < 1.0e-6f);
 }
 
 TEST_CASE("Calibration shifts the drive level") {
@@ -254,32 +340,79 @@ TEST_CASE("Calibration shifts the drive level") {
     CHECK(hotPeak > coolPeak);
 }
 
-TEST_CASE("Extreme drive stays finite and inside the table") {
+TEST_CASE("THD/Color 0 matches the small-signal gain of the full curve") {
+    mesh_dsp::EngineParams params = defaultParams();
+    mesh_dsp::VarMuCell cell;
+    cell.prepare(kRate, kBlock);
+
+    params.global.thdColor = 0.0f;
+    cell.setParams(params);
+    cell.setControlVoltage(cell.controlVoltageForReductionDb(8.0f));
+    const Spectrum linear = analyse(renderSine(cell, -40.0));
+
+    params.global.thdColor = 1.0f;
+    cell.setParams(params);
+    cell.setControlVoltage(cell.controlVoltageForReductionDb(8.0f));
+    const Spectrum fullCurve = analyse(renderSine(cell, -40.0));
+
+    REQUIRE(linear.fundamental > 0.0);
+    CHECK(toDb(linear.fundamental / fullCurve.fundamental) < 0.1);
+    CHECK(linear.thdPercent < 0.01);
+}
+
+TEST_CASE("Extreme drive through the engine stays finite and bounded") {
     mesh_dsp::EngineParams params = defaultParams();
     params.global.balance = 1.0f;
-    params.global.thdColor = 2.0f;
+    params.global.thdColor = 1.0f;
+
+    mesh_dsp::VarMuCell cell;
+    mesh_dsp::MeshEngine engine;
+    engine.prepare(kRate, kBlock);
+    engine.setGainCell(&cell);
+    engine.setParams(params);
+    cell.setControlVoltage(cell.controlVoltageForReductionDb(15.0f));
+
+    // +24 dBFS sine: finite input, far beyond the table's grid range.
+    const double amplitude = std::pow(10.0, 24.0 / 20.0);
+    std::vector<float> left(256);
+    std::vector<float> right(256);
+    for (int i = 0; i < 256; ++i) {
+        const auto value = static_cast<float>(
+            amplitude * std::sin(2.0 * kPi * 1000.0 * static_cast<double>(i) / kRate));
+        left[static_cast<std::size_t>(i)] = value;
+        right[static_cast<std::size_t>(i)] = value;
+    }
+    float* channels[2] = {left.data(), right.data()};
+    engine.process(channels, 2, 256);
+
+    for (const float value : left) {
+        REQUIRE(std::isfinite(value));
+        REQUIRE(std::abs(value) < 100.0f);
+    }
+    for (const float value : right) {
+        REQUIRE(std::isfinite(value));
+    }
+}
+
+TEST_CASE("Color 100% does not cancel at extreme grid drive") {
+    mesh_dsp::EngineParams params = defaultParams();
+    params.global.thdColor = 1.0f;
 
     mesh_dsp::VarMuCell cell;
     cell.prepare(kRate, kBlock);
     cell.setParams(params);
+    cell.setControlVoltage(cell.controlVoltageForReductionDb(15.0f));
 
-    std::vector<float> left(64);
-    std::vector<float> right(64);
-    for (int i = 0; i < 64; ++i) {
-        left[static_cast<std::size_t>(i)] = (i % 2 == 0) ? 1.0e30f : -1.0e30f;
-        right[static_cast<std::size_t>(i)] = (i % 2 == 0) ? -1.0e30f : 1.0e30f;
-    }
+    std::vector<float> left(8, 1.0e10f);
+    std::vector<float> right(8, -1.0e10f);
     mesh_dsp::GainCellBlock block{};
-    block.numSamples = 64;
+    block.numSamples = 8;
     block.audio[0] = left.data();
     block.audio[1] = right.data();
     cell.process(block);
 
     for (const float value : left) {
         REQUIRE(std::isfinite(value));
-        REQUIRE(std::abs(value) < 1.0e6f);
     }
-    for (const float value : right) {
-        REQUIRE(std::isfinite(value));
-    }
+    REQUIRE(std::abs(left[0]) > 0.0f);
 }

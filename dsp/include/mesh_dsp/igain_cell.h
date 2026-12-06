@@ -43,7 +43,8 @@ public:
     virtual void reset() noexcept = 0;
 
     // Called off the audio thread whenever the parameter tree changes. Cells
-    // that do not use parameters keep the default no-op.
+    // that do not use parameters keep the default no-op. This may rebuild a
+    // lookup table, so it must never be called from process().
     virtual void setParams(const EngineParams& /*params*/) noexcept {}
 
     // Audio thread. Processes `block.numSamples` frames in place.
