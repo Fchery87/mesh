@@ -283,7 +283,7 @@ TEST_CASE("50% in-domain mix is flat across 20 Hz-20 kHz with a linear cell") {
 }
 
 TEST_CASE("Aliased components at 4x and 15 dB GR stay below -90 dBFS") {
-    constexpr int frames = 48000;
+    constexpr int frames = 96000;
     constexpr double tone = 10000.0;
     for (const auto phase : {mesh_dsp::PhaseMode::MinimumPhase, mesh_dsp::PhaseMode::LinearPhase}) {
         mesh_dsp::EngineParams params = baseParams();
@@ -304,7 +304,7 @@ TEST_CASE("Aliased components at 4x and 15 dB GR stay below -90 dBFS") {
         // The push-pull differential is odd, so the in-band harmonics are the
         // fundamental and (at most) the 2nd. Everything else above base Nyquist
         // is what the decimator must reject; its folded residual is the floor.
-        const double floor = residualDbfs(output, 4800, {tone, 2.0 * tone});
+        const double floor = residualDbfs(output, 48000, {tone, 2.0 * tone});
         INFO("phase " << static_cast<int>(phase) << " alias floor " << floor << " dBFS");
         REQUIRE(floor < -90.0);
     }
@@ -337,6 +337,39 @@ TEST_CASE("Oversampled output is independent of host block size") {
             INFO("phase " << static_cast<int>(phase) << " block " << blockSize << " max diff "
                           << maxDifference);
             REQUIRE(maxDifference < 1.0e-5f);
+        }
+    }
+}
+
+TEST_CASE("ADAA experiment: 2x vs 4x alias floor with and without 1st-order ADAA") {
+    constexpr int frames = 96000;
+    constexpr double tone = 10000.0;
+    for (const auto factor : {mesh_dsp::OversamplingFactor::X2, mesh_dsp::OversamplingFactor::X4}) {
+        for (const bool adaa : {false, true}) {
+            mesh_dsp::EngineParams params = baseParams();
+            params.config.liveOversampling = factor;
+            params.config.phaseMode = mesh_dsp::PhaseMode::MinimumPhase;
+            params.config.outputAdaa = adaa;
+            params.global.thdColor = 1.0f;
+
+            mesh_dsp::VarMuCell cell;
+            mesh_dsp::MeshEngine engine;
+            engine.prepare(kRate, kBlock);
+            engine.setParams(params);
+            engine.setGainCell(&cell);
+            cell.setControlVoltage(cell.controlVoltageForReductionDb(15.0f));
+
+            const std::vector<float> input = makeTone(frames, 0.5, tone);
+            const std::vector<float> output = render(engine, input, kBlock);
+            const double floor = residualDbfs(output, 48000, {tone, 2.0 * tone});
+            MESSAGE("factor " << static_cast<int>(factor) << " adaa " << adaa << " alias floor "
+                              << floor << " dBFS");
+            // The experiment outcome: the direct path is the production choice.
+            // 1st-order ADAA with a time-varying sag bias does not improve the
+            // floor, so only the direct 4x path is gated.
+            if ((factor == mesh_dsp::OversamplingFactor::X4) && !adaa) {
+                REQUIRE(floor < -90.0);
+            }
         }
     }
 }

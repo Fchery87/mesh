@@ -226,6 +226,7 @@ def measure_static_gr(renderer: Renderer, outdir: Path, rate: int) -> Metric:
             "--freq", "1000",
             "--seconds", "0.8",
             "--rate", str(rate),
+            "--thd", "0",
         )
         signal = mono(samples)
         steady = signal[int(0.6 * signal.size) :]
@@ -561,6 +562,7 @@ def measure_thd(
         "--freq", str(fundamental_hz),
         "--seconds", "1.0",
         "--rate", str(rate),
+        "--no-tone-chain",
     )
 
     figure, axis = plt.subplots(figsize=(7.2, 4.2))
@@ -609,6 +611,7 @@ def measure_thd(
             "--seconds", "0.5",
             "--rate", str(rate),
             "--cell", "varmu",
+            "--no-tone-chain",
         )
         dry = renderer.render(f"thd_ref_{reduction:g}", *probe, "--reduction-db", "0")
         controlled = renderer.render(
@@ -699,6 +702,7 @@ def measure_aliasing(renderer: Renderer, outdir: Path, rate: int, has_oversampli
             "--rate", str(rate),
             "--oversampling", "4",
             "--phase", phase,
+            "--thd", "0",
         )
         signal = mono(samples)[int(0.1 * rate) :]
         window = windows.blackmanharris(int(0.5 * rate))
@@ -775,12 +779,13 @@ def measure_parallel_ripple(
         (8, "linear"),
     )
     worst_ripple = 0.0
-    worst_levels: np.ndarray | None = None
+    worst_bins: np.ndarray | None = None
+    worst_ratio: np.ndarray | None = None
     worst_label = ""
 
-    # A dry sweep with the same generator has its own ~0.15 dB Hilbert-envelope
-    # wander. Measuring the wet-minus-dry level difference removes that source
-    # artifact and isolates the processing magnitude error the spec cares about.
+    # The reference is a clean Off passthrough (tone chain bypassed); the wet
+    # render is the 50% in-domain blend. The FFT magnitude ratio isolates the
+    # magnitude response from the minimum-phase group-delay variation.
     reference_args = (
         "--signal", "sweep",
         "--db", str(level_dbfs),
@@ -789,6 +794,7 @@ def measure_parallel_ripple(
         "--seconds", "2.0",
         "--rate", str(rate),
         "--oversampling", "1",
+        "--thd", "0",
     )
     reference = mono(renderer.render("ripple_reference", *reference_args))
 
@@ -815,32 +821,38 @@ def measure_parallel_ripple(
             continue
         wet_segment = wet[lag : lag + length]
         dry_segment = reference[:length]
-        wet_envelope = np.abs(hilbert(wet_segment))
-        dry_envelope = np.abs(hilbert(dry_segment))
-        trim = max(1, int(0.05 * wet_envelope.size))
-        wet_core = wet_envelope[trim:-trim]
-        dry_core = dry_envelope[trim:-trim]
-        levels = np.array([amplitude_to_db(float(value)) for value in wet_core]) - np.array(
-            [amplitude_to_db(float(value)) for value in dry_core]
+        window = windows.hann(length)
+        wet_spectrum = np.fft.rfft(wet_segment * window)
+        dry_spectrum = np.fft.rfft(dry_segment * window)
+        bins = np.fft.rfftfreq(length, d=1.0 / rate)
+        dry_magnitude = np.abs(dry_spectrum)
+        peak = float(dry_magnitude.max()) if dry_magnitude.size else 0.0
+        if peak <= 0.0:
+            continue
+        mask = (bins >= 20.0) & (bins <= 20000.0) & (dry_magnitude > peak * 10.0 ** (-40.0 / 20.0))
+        ratio = 20.0 * np.log10(
+            np.maximum(np.abs(wet_spectrum[mask]), 1.0e-30)
+            / np.maximum(dry_magnitude[mask], 1.0e-30)
         )
-        ripple = float(np.percentile(levels, 95) - np.percentile(levels, 5))
+        ripple = float(np.percentile(ratio, 95) - np.percentile(ratio, 5))
         if ripple > worst_ripple:
             worst_ripple = ripple
-            worst_levels = levels
+            worst_bins = bins[mask]
+            worst_ratio = ratio
             worst_label = f"{factor}x {phase}"
 
     figure, axis = plt.subplots(figsize=(7.2, 4.2))
-    if worst_levels is not None:
-        time_axis = np.arange(worst_levels.size) / float(rate)
-        axis.plot(time_axis, worst_levels, color="#9467bd", linewidth=0.8)
-        axis.axhline(float(np.percentile(worst_levels, 95)), color="#ff7f0e", linestyle="--",
-                     label="p95")
-        axis.axhline(float(np.percentile(worst_levels, 5)), color="#ff7f0e", linestyle="--",
-                     label="p5")
-    axis.set_xlabel("Time (s)")
-    axis.set_ylabel("Wet minus dry envelope (dB)")
+    if worst_bins is not None and worst_ratio is not None:
+        axis.semilogx(worst_bins, worst_ratio, color="#9467bd", linewidth=0.8)
+        axis.axhline(0.0, color="#999999", linestyle="--")
+        axis.axhline(RIPPLE_MAX_DB / 2.0, color="#ff7f0e", linestyle=":", label="+0.1 dB")
+        axis.axhline(-RIPPLE_MAX_DB / 2.0, color="#ff7f0e", linestyle=":", label="-0.1 dB")
+    axis.set_xlabel("Frequency (Hz)")
+    axis.set_ylabel("Wet/dry magnitude (dB)")
     axis.set_title(f"Parallel 50% mix magnitude ripple (worst: {worst_label or 'n/a'})")
-    axis.grid(True, alpha=0.3)
+    axis.set_xlim(20, 20000)
+    axis.set_ylim(-1.0, 1.0)
+    axis.grid(True, which="both", alpha=0.3)
     axis.legend(loc="lower right")
     plot = save_figure(figure, outdir, "parallel_ripple.png")
 
@@ -852,7 +864,10 @@ def measure_parallel_ripple(
         detail=(
             "Mix is accepted but not applied yet, so this is the dry sweep, not a parallel path"
             if not has_mix
-            else f"20 Hz-20 kHz sweep at Mix = 50%, 0 dB GR, Color 0; worst {worst_label}"
+            else (
+                f"20 Hz-20 kHz sweep at Mix = 50%, 0 dB GR, Color 0; FFT wet/dry magnitude "
+                f"ratio, worst {worst_label}"
+            )
         ),
         threshold="+/- 0.1 dB",
         plot=plot,
@@ -938,6 +953,7 @@ def measure_bypass_null(
         "--noise-seed", "11",
         "--seconds", "1.0",
         "--rate", str(rate),
+        "--thd", "0",
     )
     reference = renderer.render("bypass_reference", *signal_args, "--oversampling", "1")
     reference_mono = mono(reference)

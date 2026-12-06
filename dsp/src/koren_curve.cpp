@@ -73,61 +73,13 @@ float KorenCurve::analyticSlope(float gridVolts, const TubeParams& params) noexc
 void KorenCurve::build(const TubeParams& params) noexcept {
     params_ = params;
     stepVolts_ = (kGridMaxVolts - kGridMinVolts) / static_cast<float>(kTableSize - 1);
+    invStepVolts_ = 1.0f / stepVolts_;
 
     for (int index = 0; index < kTableSize; ++index) {
         const float gridVolts = kGridMinVolts + (static_cast<float>(index) * stepVolts_);
         current_[static_cast<std::size_t>(index)] = analyticCurrent(gridVolts, params_);
         slope_[static_cast<std::size_t>(index)] = analyticSlope(gridVolts, params_);
     }
-}
-
-float KorenCurve::indexOf(float gridVolts) const noexcept {
-    if (std::isnan(gridVolts)) {
-        return 0.0f;
-    }
-    // +/-Inf clamps to the table ends via std::clamp.
-    const float position = (gridVolts - kGridMinVolts) / stepVolts_;
-    return std::clamp(position, 0.0f, static_cast<float>(kTableSize - 1));
-}
-
-float KorenCurve::current(float gridVolts) const noexcept {
-    if (std::isnan(gridVolts)) {
-        return 0.0f;
-    }
-    const float position = indexOf(gridVolts);
-    const int index = std::min(static_cast<int>(position), kTableSize - 2);
-    const float t = position - static_cast<float>(index);
-    const std::size_t i0 = static_cast<std::size_t>(index);
-    const float h = stepVolts_;
-
-    // Cubic Hermite basis.
-    const float t2 = t * t;
-    const float t3 = t2 * t;
-    const float h00 = (2.0f * t3) - (3.0f * t2) + 1.0f;
-    const float h10 = t3 - (2.0f * t2) + t;
-    const float h01 = (-2.0f * t3) + (3.0f * t2);
-    const float h11 = t3 - t2;
-
-    return (h00 * current_[i0]) + (h10 * h * slope_[i0]) + (h01 * current_[i0 + 1]) +
-           (h11 * h * slope_[i0 + 1]);
-}
-
-float KorenCurve::slope(float gridVolts) const noexcept {
-    if (std::isnan(gridVolts)) {
-        return 0.0f;
-    }
-    const float position = indexOf(gridVolts);
-    const int index = std::min(static_cast<int>(position), kTableSize - 2);
-    const float t = position - static_cast<float>(index);
-    const std::size_t i0 = static_cast<std::size_t>(index);
-    // Hermite derivative for dI/dVg.
-    const float t2 = t * t;
-    const float h00 = (6.0f * t2) - (6.0f * t);
-    const float h10 = (3.0f * t2) - (4.0f * t) + 1.0f;
-    const float h01 = (-6.0f * t2) + (6.0f * t);
-    const float h11 = (3.0f * t2) - (2.0f * t);
-    return ((h00 * current_[i0]) + (h01 * current_[i0 + 1])) / stepVolts_ + (h10 * slope_[i0]) +
-           (h11 * slope_[i0 + 1]);
 }
 
 } // namespace mesh_dsp

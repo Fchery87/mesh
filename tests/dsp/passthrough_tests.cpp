@@ -38,6 +38,7 @@ mesh_dsp::EngineParams baseRateParams() {
     mesh_dsp::EngineParams params;
     params.config.liveOversampling = mesh_dsp::OversamplingFactor::Off;
     params.config.phaseMode = mesh_dsp::PhaseMode::MinimumPhase;
+    params.global.thdColor = 0.0f; // bypass the analog tone chain for the seam test
     return params;
 }
 

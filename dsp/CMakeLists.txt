@@ -3,7 +3,9 @@ add_library(mesh_dsp STATIC
     src/koren_curve.cpp
     src/mesh_engine.cpp
     src/oversampler.cpp
+    src/output_stage.cpp
     src/timing_network.cpp
+    src/transformer.cpp
     src/var_mu_cell.cpp
 )
 

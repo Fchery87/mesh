@@ -34,6 +34,7 @@ public:
     [[nodiscard]] bool isPrepared() const noexcept { return prepared_; }
     [[nodiscard]] bool isLinearPhase() const noexcept { return linearPhase_; }
     [[nodiscard]] int tapsPerPhase() const noexcept { return firTapsPerPhase_; }
+    [[nodiscard]] bool isAtRest() const noexcept;
 
     // Upsamples `numSamples` frames of `in` into the internal oversampled
     // buffer and returns planar pointers to it. The caller may modify those
@@ -91,8 +92,11 @@ private:
 
     // ---- Minimum-phase IIR ----
     std::vector<Biquad> iirSections_{};
-    std::vector<double> iirUpState_[kMaxChannels]{};
-    std::vector<double> iirDownState_[kMaxChannels]{};
+    // Interleaved state for the two stereo lanes:
+    //   [section*4 + 0/1] = lane 0/1 z1, [section*4 + 2/3] = lane 0/1 z2.
+    // The SSE2 path loads both lanes with one unaligned 128-bit load.
+    std::vector<double> iirUpState_{};
+    std::vector<double> iirDownState_{};
 
     // ---- Shared scratch ----
     std::vector<float> os_[kMaxChannels]{};

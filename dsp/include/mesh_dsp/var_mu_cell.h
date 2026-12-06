@@ -29,6 +29,7 @@ public:
     void reset() noexcept override;
     void process(GainCellBlock& block) noexcept override;
     void setParams(const EngineParams& params) noexcept override;
+    [[nodiscard]] bool isAtRest() const noexcept override;
 
     // External control seam. Calling this disables the internal detector.
     void setControlVoltage(float volts) noexcept;
@@ -47,6 +48,9 @@ private:
     void updateDerived() noexcept;
     void updateReduction() noexcept;
     [[nodiscard]] float controlForReduction(float reductionDb) const noexcept;
+    [[nodiscard]] float shapeSample(float sample, float color, float gridBase, float positiveGrid,
+                                    float slopeBase, float slopePositive, float linearGain,
+                                    float quiescent) const noexcept;
     [[nodiscard]] float sampleRate() const noexcept;
 
     static constexpr float kBiasVoltsPerStep = 1.0f;

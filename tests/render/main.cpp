@@ -88,6 +88,8 @@ void printUsage() {
               << "  --unit-seed <0..9999> Unit Seed\n"
               << "  --delta              Delta monitoring\n"
               << "  --bypass             True Bypass\n"
+              << "  --no-tone-chain      Bypass transformers/output stage (measurement)\n"
+              << "  --adaa               Enable 1st-order ADAA on the output stage (experiment)\n"
               << "\n"
               << "Validation:\n"
               << "  --cell <none|rc1|varmu>  Gain cell for measurement (default none)\n"
@@ -493,6 +495,12 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
             options.engineParametersSpecified = true;
         } else if (arg == "--bypass") {
             options.engineParams.global.trueBypass = true;
+            options.engineParametersSpecified = true;
+        } else if (arg == "--no-tone-chain") {
+            options.engineParams.global.toneChain = false;
+            options.engineParametersSpecified = true;
+        } else if (arg == "--adaa") {
+            options.engineParams.config.outputAdaa = true;
             options.engineParametersSpecified = true;
         } else {
             error = "unknown argument '" + arg + "'";

@@ -1,5 +1,8 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
+
 #include "mesh_dsp/params.h"
 
 namespace mesh_dsp {
@@ -32,18 +35,39 @@ struct Ballistics {
 // to the ballistics' sustained ceiling. A 50 ms burst barely charges the
 // history and releases at the base rate; a multi-second burst approaches the
 // ceiling. The 12 dB reference is the spec's PDR acceptance depth.
+//
+// process() and OnePole::process() are inline so the gain cell's per-sample
+// loop can inline them; ticket 05's CPU budget is tight enough that the
+// cross-translation-unit call was measurable.
 class TimingNetwork {
 public:
     void prepare(double sampleRate, const Ballistics& ballistics) noexcept;
     void reset() noexcept;
 
     // Audio thread. `target` is the rectified sidechain level in volts.
-    float process(float target) noexcept;
+    float process(float target) noexcept {
+        const float clamped = std::clamp(std::isfinite(target) ? target : 0.0f, 0.0f, 1.0e6f);
+        if (!programDependent_) {
+            last_ = fast_.process(clamped);
+            return last_;
+        }
+
+        // Track normalized compression activity, not absolute dB, so the program
+        // detector behaves the same at any operating depth.
+        const float history = processHistory(std::clamp(clamped / kProgramReferenceDb, 0.0f, 1.0f));
+        const float releaseTau = std::min(
+            baseReleaseTau_ * (1.0f + (programExtra_ * history * history)), maxReleaseTau_);
+        setCoefficients(fast_.releaseA, fast_.releaseB, releaseTau, sampleRate_);
+        last_ = fast_.process(clamped);
+        return last_;
+    }
 
     [[nodiscard]] float value() const noexcept { return last_; }
     [[nodiscard]] bool isProgramDependent() const noexcept { return programDependent_; }
 
 private:
+    static constexpr float kProgramReferenceDb = 12.0f;
+
     struct OnePole {
         float attackA = 0.0f;
         float attackB = 0.0f;
@@ -52,9 +76,37 @@ private:
         float state = 0.0f;
         float previousInput = 0.0f;
 
-        float process(float input) noexcept;
-        void reset() noexcept;
+        float process(float input) noexcept {
+            const bool attacking = input > state;
+            const float a = attacking ? attackA : releaseA;
+            const float b = attacking ? attackB : releaseB;
+            const float next = (b * (input + previousInput)) - (a * state);
+            previousInput = input;
+            state = std::clamp(next, 0.0f, 1.0e6f);
+            return state;
+        }
+
+        void reset() noexcept {
+            state = 0.0f;
+            previousInput = 0.0f;
+        }
     };
+
+    static void setCoefficients(float& a, float& b, float tauSeconds, float sampleRate) noexcept {
+        const float tau = std::max(tauSeconds, 1.0e-9f);
+        const float k = 2.0f * tau * sampleRate;
+        a = (1.0f - k) / (1.0f + k);
+        b = 1.0f / (1.0f + k);
+    }
+
+    float processHistory(float input) noexcept {
+        const double activity = std::clamp(static_cast<double>(input), 0.0, 1.0);
+        const double alpha =
+            (activity > historyState_) ? historyAttackAlpha_ : historyReleaseAlpha_;
+        historyState_ += alpha * (activity - historyState_);
+        historyState_ = std::clamp(historyState_, 0.0, 1.0);
+        return static_cast<float>(historyState_);
+    }
 
     OnePole fast_{};
     bool programDependent_ = false;
@@ -71,7 +123,6 @@ private:
     double historyState_ = 0.0;
     double historyAttackAlpha_ = 0.0;
     double historyReleaseAlpha_ = 0.0;
-    [[nodiscard]] float processHistory(float input) noexcept;
     float last_ = 0.0f;
 };
 

@@ -3,8 +3,10 @@
 #include <vector>
 
 #include "mesh_dsp/igain_cell.h"
+#include "mesh_dsp/output_stage.h"
 #include "mesh_dsp/oversampler.h"
 #include "mesh_dsp/params.h"
+#include "mesh_dsp/transformer.h"
 
 namespace mesh_dsp {
 
@@ -40,6 +42,7 @@ public:
     [[nodiscard]] int maxBlockSize() const noexcept { return maxBlockSize_; }
     [[nodiscard]] bool isPrepared() const noexcept { return prepared_; }
     [[nodiscard]] int latencySamples() const noexcept { return latency_; }
+    [[nodiscard]] bool isAtRest() const noexcept;
     [[nodiscard]] OversamplingFactor oversamplingFactor() const noexcept {
         return params_.config.liveOversampling;
     }
@@ -66,6 +69,7 @@ private:
     [[nodiscard]] static int configIndex(OversamplingFactor factor, PhaseMode phase) noexcept;
     [[nodiscard]] static int factorForConfig(int config) noexcept;
     void prepareCell() noexcept;
+    void prepareChain() noexcept;
     void advanceBypass(const float* const* channels, int activeChannels, int offset,
                        int numSamples) noexcept;
     void processWet(float* const* channels, int activeChannels, int offset,
@@ -82,12 +86,16 @@ private:
     std::vector<float> bypassDelay_[kMaxChannels]{};
 
     Oversampler oversamplers_[kConfigCount]{};
+    Transformer inputTransformer_{};
+    Transformer outputTransformer_{};
+    TubeOutputStage outputStage_{};
     int activeConfig_ = 0;
     int latency_ = 0;
     double sampleRate_ = 48000.0;
     int maxBlockSize_ = 0;
     bool prepared_ = false;
     bool hasProcessed_ = false;
+    bool chainActive_ = false;
 
     int bypassWrite_ = 0;
     int crossfadeRemaining_ = 0;

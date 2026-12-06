@@ -1,13 +1,44 @@
 #include "mesh_dsp/var_mu_cell.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 
 namespace mesh_dsp {
 namespace {
 
+#if defined(_MSC_VER)
+#define MESH_FORCEINLINE __forceinline
+#else
+#define MESH_FORCEINLINE inline
+#endif
+
 [[nodiscard]] float finiteOr(float value, float fallback) noexcept {
     return std::isfinite(value) ? value : fallback;
+}
+
+// Fast log10 for the per-sample detector. The exponent/mantissa split plus a
+// 6th-order ln(1+f) polynomial (|f| <= 0.414) is accurate to a few thousandths
+// of a dB, far below the ballistics tolerance, and avoids a library call on
+// every oversampled sample.
+[[nodiscard]] MESH_FORCEINLINE float fastLog10(float value) noexcept {
+    if (!(value > 0.0f)) {
+        return -90.0f;
+    }
+    const std::uint32_t bits = std::bit_cast<std::uint32_t>(value);
+    const int exponent = static_cast<int>((bits >> 23) & 0xFFu) - 127;
+    const std::uint32_t mantissaBits = (bits & 0x007FFFFFu) | 0x3F800000u;
+    const float m = std::bit_cast<float>(mantissaBits);
+    // Minimax log2(m) on m in [1,2), max error 1.1e-4 (0.0006 dB). Branch-free
+    // so the detector has no data-dependent misprediction.
+    const float p =
+        ((((-0.08001087690681494f * m + 0.6355111165203532f) * m - 2.0994022811883273f) * m +
+          4.04961689258613f) *
+             m -
+         2.50561466198008f);
+    const float log2Value = static_cast<float>(exponent) + p;
+    return log2Value * 0.30102999566f;
 }
 
 // Closed-loop attack scale. The feedback tap doubles the attack rate at the
@@ -139,6 +170,12 @@ void VarMuCell::reset() noexcept {
     updateReduction();
 }
 
+bool VarMuCell::isAtRest() const noexcept {
+    constexpr float kRestEpsilon = 1.0e-4f;
+    return (std::fabs(detectorState_) <= kRestEpsilon) &&
+           (std::fabs(controlVoltage_) <= kRestEpsilon) && (timing_.value() <= kRestEpsilon);
+}
+
 void VarMuCell::setControlVoltage(float volts) noexcept {
     internalControl_ = false;
     controlVoltage_ = std::clamp(finiteOr(volts, 0.0f), 0.0f, kMaxControlVolts);
@@ -193,12 +230,39 @@ float VarMuCell::controlVoltageForReductionDb(float reductionDb, int channel) co
     return 0.5f * (low + high);
 }
 
-float VarMuCell::controlForReduction(float reductionDb) const noexcept {
+MESH_FORCEINLINE float VarMuCell::controlForReduction(float reductionDb) const noexcept {
     const float clamped = std::clamp(reductionDb, 0.0f, 32.0f);
     const float position = clamped / kControlTableStepDb;
     const int index = std::min(static_cast<int>(position), kControlTableSize - 2);
     const float fraction = position - static_cast<float>(index);
     return (controlTable_[index] * (1.0f - fraction)) + (controlTable_[index + 1] * fraction);
+}
+
+MESH_FORCEINLINE float VarMuCell::shapeSample(float sample, float color, float gridBase,
+                                              float positiveGrid, float slopeBase,
+                                              float slopePositive, float linearGain,
+                                              float quiescent) const noexcept {
+    float x = sample * driveScale_ * kDriveVoltsPerUnit;
+    if (std::isnan(x)) {
+        x = 0.0f;
+    }
+    x = std::clamp(x, -kMaxDriveVolts, kMaxDriveVolts);
+
+    if (color <= 0.0f) {
+        return linearGain * x;
+    }
+    if (color == 1.0f) {
+        return (curve_.current(positiveGrid + x) - curve_.current(gridBase - x) - quiescent) *
+               makeup_;
+    }
+    const float driven = (color < 1.0f) ? x : (color * x);
+    const float full =
+        curve_.current(positiveGrid + driven) - curve_.current(gridBase - driven) - quiescent;
+    if (color < 1.0f) {
+        const float linear = (slopePositive + slopeBase) * x;
+        return (((1.0f - color) * linear) + (color * full)) * makeup_;
+    }
+    return (full / color) * makeup_;
 }
 
 void VarMuCell::process(GainCellBlock& block) noexcept {
@@ -208,56 +272,69 @@ void VarMuCell::process(GainCellBlock& block) noexcept {
 
     const float balanceVolts = params_.global.balance * kBalanceVolts;
     const float color = params_.global.thdColor;
+    const bool centered = (balanceVolts == 0.0f);
+    const bool sharedBias = (biasGridVolts_[0] == biasGridVolts_[1]);
+    float* left = block.audio[0];
+    float* right = block.audio[1];
+    const bool stereo = (right != nullptr) && (right != left);
 
     for (int i = 0; i < block.numSamples; ++i) {
-        float output[2] = {0.0f, 0.0f};
+        float y0 = 0.0f;
+        float y1 = 0.0f;
 
-        for (int channel = 0; channel < 2; ++channel) {
-            float* samples = block.audio[channel];
-            if (samples == nullptr) {
-                continue;
-            }
-
-            const float gridBase = biasGridVolts_[channel] - controlVoltage_;
-            const float positiveGrid = gridBase + balanceVolts;
-            const float slopePositive = curve_.slope(positiveGrid);
+        if (sharedBias) {
+            // Both channels normally share Bias and Control Gang, so the
+            // operating point (and its table lookups) is evaluated once per
+            // sample and reused by both channels.
+            const float gridBase = biasGridVolts_[0] - controlVoltage_;
+            const float positiveGrid = centered ? gridBase : (gridBase + balanceVolts);
             const float slopeBase = curve_.slope(gridBase);
+            const float slopePositive = centered ? slopeBase : curve_.slope(positiveGrid);
             const float linearGain = (slopePositive + slopeBase) * makeup_;
-            const float quiescent = curve_.current(positiveGrid) - curve_.current(gridBase);
-
-            float x = samples[i] * driveScale_ * kDriveVoltsPerUnit;
-            if (std::isnan(x)) {
-                x = 0.0f;
+            // At Balance 0 the two halves are identical, so the quiescent
+            // differential current is exactly zero; skip two table lookups.
+            const float quiescent =
+                centered ? 0.0f : (curve_.current(positiveGrid) - curve_.current(gridBase));
+            y0 = shapeSample(left[i], color, gridBase, positiveGrid, slopeBase, slopePositive,
+                             linearGain, quiescent);
+            if (stereo) {
+                y1 = shapeSample(right[i], color, gridBase, positiveGrid, slopeBase, slopePositive,
+                                 linearGain, quiescent);
             }
-            x = std::clamp(x, -kMaxDriveVolts, kMaxDriveVolts);
+        } else {
+            const float gridBase0 = biasGridVolts_[0] - controlVoltage_;
+            const float positiveGrid0 = centered ? gridBase0 : (gridBase0 + balanceVolts);
+            const float slopeBase0 = curve_.slope(gridBase0);
+            const float slopePositive0 = centered ? slopeBase0 : curve_.slope(positiveGrid0);
+            const float linearGain0 = (slopePositive0 + slopeBase0) * makeup_;
+            const float quiescent0 =
+                centered ? 0.0f : (curve_.current(positiveGrid0) - curve_.current(gridBase0));
+            y0 = shapeSample(left[i], color, gridBase0, positiveGrid0, slopeBase0, slopePositive0,
+                             linearGain0, quiescent0);
 
-            float y = 0.0f;
-            if (color <= 0.0f) {
-                y = linearGain * x;
-            } else if (color == 1.0f) {
-                y = (curve_.current(positiveGrid + x) - curve_.current(gridBase - x) - quiescent) *
-                    makeup_;
-            } else {
-                const float driven = (color < 1.0f) ? x : (color * x);
-                const float full = curve_.current(positiveGrid + driven) -
-                                   curve_.current(gridBase - driven) - quiescent;
-                if (color < 1.0f) {
-                    const float linear = (slopePositive + slopeBase) * x;
-                    y = (((1.0f - color) * linear) + (color * full)) * makeup_;
-                } else {
-                    y = (full / color) * makeup_;
-                }
+            if (stereo) {
+                const float gridBase1 = biasGridVolts_[1] - controlVoltage_;
+                const float positiveGrid1 = centered ? gridBase1 : (gridBase1 + balanceVolts);
+                const float slopeBase1 = curve_.slope(gridBase1);
+                const float slopePositive1 = centered ? slopeBase1 : curve_.slope(positiveGrid1);
+                const float linearGain1 = (slopePositive1 + slopeBase1) * makeup_;
+                const float quiescent1 =
+                    centered ? 0.0f : (curve_.current(positiveGrid1) - curve_.current(gridBase1));
+                y1 = shapeSample(right[i], color, gridBase1, positiveGrid1, slopeBase1,
+                                 slopePositive1, linearGain1, quiescent1);
             }
+        }
 
-            samples[i] = y;
-            output[channel] = y;
+        left[i] = y0;
+        if (stereo) {
+            right[i] = y1;
         }
 
         if (internalControl_) {
             // Feedback tap: the detector reads the cell output.
-            const float level = std::max(std::fabs(output[0]), std::fabs(output[1]));
+            const float level = stereo ? std::max(std::fabs(y0), std::fabs(y1)) : std::fabs(y0);
             detectorState_ = std::max(level, detectorState_ * detectorCoefficient_);
-            const float levelDb = 20.0f * std::log10(std::max(detectorState_, 1.0e-9f));
+            const float levelDb = 20.0f * fastLog10(std::max(detectorState_, 1.0e-9f));
             // Time the gain reduction itself, not the control voltage: the
             // voltage->GR curve is nonlinear, so smoothing volts would stretch
             // the measured attack/release away from the target table.

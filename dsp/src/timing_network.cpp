@@ -8,12 +8,6 @@ namespace {
 
 constexpr float kLn9 = 2.1972245773362196f; // 10-90% of a one-pole step
 
-// Program history reference depth from the spec's PDR acceptance criterion
-// ("a 2 s sustained burst at 12 dB GR"). The history capacitor integrates
-// target / kProgramReferenceDb so it measures sustained activity rather than
-// absolute depth, which keeps the mapping independent of the operating point.
-constexpr float kProgramReferenceDb = 12.0f;
-
 // Time constant of the program-history capacitor. Independent of the RC row so
 // a "sustained" burst means the same wall-clock duration at every position.
 constexpr float kProgramHistoryTauMs = 2000.0f;
@@ -33,13 +27,6 @@ float clampNormalized(float value) noexcept {
 float logLerp(float low, float high, float normalized) noexcept {
     const float t = clampNormalized(normalized);
     return low * std::pow(high / low, t);
-}
-
-void setCoefficients(float& a, float& b, float tauSeconds, float sampleRate) noexcept {
-    const float tau = std::max(tauSeconds, 1.0e-9f);
-    const float k = 2.0f * tau * sampleRate;
-    a = (1.0f - k) / (1.0f + k);
-    b = 1.0f / (1.0f + k);
 }
 
 } // namespace
@@ -86,21 +73,6 @@ Ballistics ballisticsFor(TimeConstant timeConstant, float attackNormalized,
     return ballistics;
 }
 
-float TimingNetwork::OnePole::process(float input) noexcept {
-    const bool attacking = input > state;
-    const float a = attacking ? attackA : releaseA;
-    const float b = attacking ? attackB : releaseB;
-    const float next = (b * (input + previousInput)) - (a * state);
-    previousInput = input;
-    state = std::clamp(next, 0.0f, 1.0e6f);
-    return state;
-}
-
-void TimingNetwork::OnePole::reset() noexcept {
-    state = 0.0f;
-    previousInput = 0.0f;
-}
-
 void TimingNetwork::prepare(double sampleRate, const Ballistics& ballistics) noexcept {
     sampleRate_ = static_cast<float>((sampleRate > 0.0) ? sampleRate : 48000.0);
     const float attackTau = attackTauMs(ballistics.attackMs) * 1.0e-3f;
@@ -133,36 +105,10 @@ void TimingNetwork::prepare(double sampleRate, const Ballistics& ballistics) noe
     reset();
 }
 
-float TimingNetwork::processHistory(float input) noexcept {
-    const double activity = std::clamp(static_cast<double>(input), 0.0, 1.0);
-    const double alpha = (activity > historyState_) ? historyAttackAlpha_ : historyReleaseAlpha_;
-    historyState_ += alpha * (activity - historyState_);
-    historyState_ = std::clamp(historyState_, 0.0, 1.0);
-    return static_cast<float>(historyState_);
-}
-
 void TimingNetwork::reset() noexcept {
     fast_.reset();
     historyState_ = 0.0;
     last_ = 0.0f;
-}
-
-float TimingNetwork::process(float target) noexcept {
-    const float clamped = std::clamp(std::isfinite(target) ? target : 0.0f, 0.0f, 1.0e6f);
-
-    if (!programDependent_) {
-        last_ = fast_.process(clamped);
-        return last_;
-    }
-
-    // Track normalized compression activity, not absolute dB, so the program
-    // detector behaves the same at any operating depth.
-    const float history = processHistory(std::clamp(clamped / kProgramReferenceDb, 0.0f, 1.0f));
-    const float releaseTau =
-        std::min(baseReleaseTau_ * (1.0f + (programExtra_ * history * history)), maxReleaseTau_);
-    setCoefficients(fast_.releaseA, fast_.releaseB, releaseTau, sampleRate_);
-    last_ = fast_.process(clamped);
-    return last_;
 }
 
 } // namespace mesh_dsp

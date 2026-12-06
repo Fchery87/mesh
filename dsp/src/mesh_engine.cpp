@@ -51,6 +51,21 @@ void MeshEngine::prepareCell() noexcept {
     gainCell_->reset();
 }
 
+void MeshEngine::prepareChain() noexcept {
+    const int factor = factorForConfig(activeConfig_);
+    const double runRate = sampleRate_ * static_cast<double>(factor);
+    inputTransformer_.prepare(runRate, 2.0f, 0.6f);
+    outputStage_.prepare(runRate);
+    outputStage_.setAdaa(params_.config.outputAdaa);
+    outputTransformer_.prepare(runRate, 2.0f, 0.9f);
+    chainActive_ = params_.global.toneChain && (params_.global.thdColor > 0.0f);
+    if (!chainActive_) {
+        inputTransformer_.reset();
+        outputStage_.reset();
+        outputTransformer_.reset();
+    }
+}
+
 void MeshEngine::prepare(double sampleRate, int maxBlockSize) {
     sampleRate_ = (sampleRate > 0.0) ? sampleRate : 48000.0;
     maxBlockSize_ = std::max(maxBlockSize, 0);
@@ -88,12 +103,16 @@ void MeshEngine::prepare(double sampleRate, int maxBlockSize) {
     prepared_ = true;
 
     prepareCell();
+    prepareChain();
 }
 
 void MeshEngine::reset() noexcept {
     if (gainCell_ != nullptr) {
         gainCell_->reset();
     }
+    inputTransformer_.reset();
+    outputStage_.reset();
+    outputTransformer_.reset();
     for (Oversampler& oversampler : oversamplers_) {
         oversampler.reset();
     }
@@ -118,21 +137,51 @@ void MeshEngine::setGainCell(IGainCell* gainCell) noexcept {
 
 void MeshEngine::setParams(const EngineParams& params) noexcept {
     const int newConfig = configIndex(params.config.liveOversampling, params.config.phaseMode);
+    const bool configChanged = (newConfig != activeConfig_);
     params_ = params;
 
-    if (prepared_ && (newConfig != activeConfig_)) {
+    if (prepared_ && configChanged) {
         activeConfig_ = newConfig;
         latency_ = oversamplers_[activeConfig_].latencySamples();
         oversamplers_[activeConfig_].reset();
         prepareCell();
+        prepareChain();
         if (hasProcessed_) {
             crossfadeLength_ =
                 std::max(1, static_cast<int>(std::lround(kCrossfadeSeconds * sampleRate_)));
             crossfadeRemaining_ = crossfadeLength_;
         }
-    } else if (gainCell_ != nullptr) {
-        gainCell_->setParams(params_);
+    } else {
+        if (gainCell_ != nullptr) {
+            gainCell_->setParams(params_);
+        }
+        outputStage_.setAdaa(params_.config.outputAdaa);
+        const bool colorActive = params_.global.toneChain && (params_.global.thdColor > 0.0f);
+        if (colorActive != chainActive_) {
+            chainActive_ = colorActive;
+            if (!chainActive_) {
+                // Returning to Color 0: clear any accumulated flux and sag so
+                // the next active block starts from rest.
+                inputTransformer_.reset();
+                outputStage_.reset();
+                outputTransformer_.reset();
+            }
+        }
     }
+}
+
+bool MeshEngine::isAtRest() const noexcept {
+    if (!prepared_) {
+        return true;
+    }
+    if ((gainCell_ != nullptr) && !gainCell_->isAtRest()) {
+        return false;
+    }
+    if (chainActive_ && (!inputTransformer_.isAtRest() || !outputStage_.isAtRest() ||
+                         !outputTransformer_.isAtRest())) {
+        return false;
+    }
+    return oversamplers_[activeConfig_].isAtRest();
 }
 
 void MeshEngine::advanceBypass(const float* const* channels, int activeChannels, int offset,
@@ -168,9 +217,19 @@ void MeshEngine::processWet(float* const* channels, int activeChannels, int offs
     const int factor = factorForConfig(activeConfig_);
     const int osSamples = numSamples * factor;
 
-    // dry_os is tapped immediately after the input upsampler (ADR 0003).
-    for (int ch = 0; ch < kMaxChannels; ++ch) {
-        std::memcpy(dryOs_[ch].data(), os[ch], sizeof(float) * static_cast<std::size_t>(osSamples));
+    // dry_os is only needed for Delta or a wet/dry blend; at 100% wet the copy
+    // is dead work in the common realtime path.
+    if (params_.global.delta || (params_.global.mix < 1.0f)) {
+        // dry_os is tapped immediately after the input upsampler (ADR 0003).
+        for (int ch = 0; ch < kMaxChannels; ++ch) {
+            std::memcpy(dryOs_[ch].data(), os[ch],
+                        sizeof(float) * static_cast<std::size_t>(osSamples));
+        }
+    }
+
+    const float color = params_.global.thdColor;
+    if (chainActive_ && (color > 0.0f)) {
+        inputTransformer_.process(os[0], os[1], osSamples, color);
     }
 
     if (gainCell_ != nullptr) {
@@ -183,6 +242,11 @@ void MeshEngine::processWet(float* const* channels, int activeChannels, int offs
         block.sidechain[0] = os[0];
         block.sidechain[1] = os[1];
         gainCell_->process(block);
+    }
+
+    if (chainActive_ && (color > 0.0f)) {
+        outputStage_.process(os[0], os[1], osSamples, color);
+        outputTransformer_.process(os[0], os[1], osSamples, color);
     }
 
     const float mix = std::clamp(params_.global.mix, 0.0f, 1.0f);
@@ -267,14 +331,18 @@ void MeshEngine::process(float* const* channels, int numChannels, int numSamples
 
     const bool trueBypass = params_.global.trueBypass;
     const bool dryOnly = trueBypass || ((params_.global.mix <= 0.0f) && !params_.global.delta);
+    // The integer-delay dry copy is only read by Mix < 100%, True Bypass, or a
+    // live configuration crossfade. At the common 100% wet setting, skip the
+    // per-sample ring entirely; a subsequent move toward dry starts filling it.
+    const bool needDry = dryOnly || (params_.global.mix < 1.0f) || (crossfadeRemaining_ > 0);
     const int chunkLimit = (maxBlockSize_ > 0) ? maxBlockSize_ : numSamples;
 
     for (int offset = 0; offset < numSamples; offset += chunkLimit) {
         const int chunk = std::min(chunkLimit, numSamples - offset);
 
-        // The integer-delay dry path is advanced every block so it is always
-        // aligned, whether or not Mix/True Bypass is currently reading it.
-        advanceBypass(channels, activeChannels, offset, chunk);
+        if (needDry) {
+            advanceBypass(channels, activeChannels, offset, chunk);
+        }
 
         // Keep the wet path running at Mix = 0 so the cell and filters stay
         // warm; True Bypass freezes them.

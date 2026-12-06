@@ -19,6 +19,17 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(MESH_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
 
+# Release link-time optimization lets the gain-cell, timing and curve inlining
+# pay off across translation units. The ticket-05 CPU budget is close enough
+# that the cross-TU call overhead was measurable.
+include(CheckIPOSupported)
+check_ipo_supported(RESULT MESH_IPO_SUPPORTED OUTPUT MESH_IPO_ERROR)
+if(MESH_IPO_SUPPORTED)
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
+else()
+    message(STATUS "IPO/LTO unavailable: ${MESH_IPO_ERROR}")
+endif()
+
 # Shared warning and code-generation policy. /fp:precise is explicit because
 # the DSP measurements depend on deterministic, non-fast-math floating point.
 add_library(mesh_build_flags INTERFACE)
@@ -39,6 +50,11 @@ target_compile_definitions(mesh_build_flags INTERFACE
     WIN32_LEAN_AND_MEAN
     _CRT_SECURE_NO_WARNINGS
 )
+
+# The spec's SIMD target is SSE2/AVX2 on Windows x64. The hot stereo lanes are
+# processed with explicit SSE2 in the oversampler; the portable baseline stays
+# in effect so the DSP core does not require AVX2.
+
 
 enable_testing()
 

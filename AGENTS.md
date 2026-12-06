@@ -18,7 +18,7 @@ Mesh is a low-CPU, DAW-agnostic VST3 variable-mu tube leveler for personal studi
 
 The scaffold landed in Ticket 01: `dsp/`, `tests/`, and `tools/analysis/` exist and build. `plugin/` arrives with the JUCE shell ticket.
 
-- `dsp/`: standalone C++20 DSP library (`mesh_dsp`), including the `IGainCell` interface, variable-mu engine, and the Off/2x/4x/8x minimum-phase/linear-phase oversampler.
+- `dsp/`: standalone C++20 DSP library (`mesh_dsp`), including the `IGainCell` interface, variable-mu engine, the Off/2x/4x/8x minimum-phase/linear-phase oversampler, and the transformer/output tone chain.
 - `plugin/`: JUCE 9 VST3 and Standalone wrapper, parameter tree, state serialization, and HiDPI vector UI.
 - `tests/`: C++ unit tests (`mesh_dsp_tests`), headless render CLI (`mesh_render`), and the JUCE-free guard.
 - `third_party/doctest/`: vendored MIT single-header test framework (pinned `v2.5.3`).
@@ -45,7 +45,7 @@ Note: `cmake`, `ninja`, `cl`, and `clang-format` live inside Visual Studio 2022 
 | Build (debug) | `scripts\cmake-vs.cmd --build --preset debug` (verified) |
 | Build (release) | `scripts\cmake-vs.cmd --build --preset release` (verified) |
 | Configure + build + test | `scripts\cmake-vs.cmd --workflow --preset release` (verified; also `debug`) |
-| Test (all) | `scripts\ctest-vs.cmd --preset debug` (verified; 77 C++ cases and 15/15 tests pass in debug and release, including the Python analysis and full-report gates) |
+| Test (all) | `scripts\ctest-vs.cmd --preset debug` (verified; 89 C++ cases and 15/15 tests pass in debug and release, including the Python analysis and full-report gates) |
 | Test (one) | `scripts\ctest-vs.cmd --preset release -R mesh_dsp_tests` (verified) |
 | Python tests | `uv run --project tools/analysis --locked --group dev pytest -q tools/analysis/tests` (verified; 8 passed, 2 skipped without a renderer) |
 | Analysis suite | `uv run --project tools/analysis --locked python tools/analysis/analyze.py --outdir build/analysis` (verified; writes `report.md`, `report.json`, 7 PNGs) |
@@ -81,6 +81,7 @@ Never do these without a human's explicit yes:
 - [0001: Use JUCE 9 for Windows x64 VST3 over CLAP-first](docs/decisions/0001-juce-9-windows-vst3-over-clap-first.md)
 - [0002: Prototype directly in C++20 instead of JSFX](docs/decisions/0002-cpp20-dsp-first-over-jsfx-prototype.md)
 - [0003: Oversampled feedback core, transfer-curve 6386 model, and phase-safe parallel path](docs/decisions/0003-oversampled-feedback-core-and-phase-safe-parallel.md)
+- [0004: Phase 0 ADAA experiment on the output stage (dropped)](docs/decisions/0004-adaa-experiment.md)
 
 ## Shipwright settings
 

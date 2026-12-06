@@ -15,7 +15,9 @@ mesh_dsp::EngineParams paramsFor(mesh_dsp::TimeConstant timeConstant, float thre
                                  float balance = 0.0f) {
     mesh_dsp::EngineParams params;
     params.global.calibrationDbfs = -18.0f;
-    params.global.thdColor = 1.0f;
+    // The ballistics table is defined at Color 0, where the tube/transformer
+    // chain is bypassed and the reported GR equals the audio gain reduction.
+    params.global.thdColor = 0.0f;
     params.global.balance = balance;
     params.config.liveOversampling = mesh_dsp::OversamplingFactor::Off;
     for (auto& channel : params.channel) {
@@ -248,11 +250,26 @@ TEST_CASE("Balance produces a DC attack thump that Balance 0 cancels") {
     const int fall = rise + burst;
 
     const auto burstMean = [&](float balance) {
-        const Rendered rendered =
-            render(rate, 64, paramsFor(mesh_dsp::TimeConstant::Rc1, 10.0f, balance), left, right);
+        // Balance thump is a Color > 0 nonlinearity; run the cell directly so
+        // the analog tone chain does not filter the DC we are measuring.
+        mesh_dsp::EngineParams params = paramsFor(mesh_dsp::TimeConstant::Rc1, 10.0f, balance);
+        params.global.thdColor = 1.0f;
+        mesh_dsp::VarMuCell cell;
+        cell.prepare(rate, 64);
+        cell.setParams(params);
+        std::vector<float> leftCopy = left;
+        std::vector<float> rightCopy = right;
+        for (int offset = 0; offset < frames; offset += 64) {
+            const int count = std::min(64, frames - offset);
+            mesh_dsp::GainCellBlock block{};
+            block.numSamples = count;
+            block.audio[0] = leftCopy.data() + offset;
+            block.audio[1] = rightCopy.data() + offset;
+            cell.process(block);
+        }
         double sum = 0.0;
         for (int i = rise; i < fall; ++i) {
-            sum += rendered.left[static_cast<std::size_t>(i)];
+            sum += leftCopy[static_cast<std::size_t>(i)];
         }
         return sum / static_cast<double>(fall - rise);
     };

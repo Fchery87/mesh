@@ -49,6 +49,10 @@ public:
 
     // Audio thread. Processes `block.numSamples` frames in place.
     virtual void process(GainCellBlock& block) noexcept = 0;
+
+    // True when every state variable has decayed within the silence-gating
+    // epsilon. Cells that do not expose state keep the default true.
+    [[nodiscard]] virtual bool isAtRest() const noexcept { return true; }
 };
 
 } // namespace mesh_dsp

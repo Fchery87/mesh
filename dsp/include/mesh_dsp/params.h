@@ -89,6 +89,9 @@ struct GlobalParams {
     bool trueBypass = false;
     bool delta = false;
     bool controlGang = true;
+    // Measurement/voicing seam: false bypasses the transformer/output tone
+    // chain while leaving the cell's own THD/Color curve active.
+    bool toneChain = true;
 };
 
 // Non-automatable configuration that rides in the plugin state blob.
@@ -98,6 +101,8 @@ struct EngineConfig {
     OversamplingFactor liveOversampling = OversamplingFactor::X2;
     OversamplingFactor renderOversampling = OversamplingFactor::X4;
     PhaseMode phaseMode = PhaseMode::MinimumPhase;
+    // Phase 0 experiment seam: 1st-order ADAA on the tube output stage.
+    bool outputAdaa = false;
 };
 
 struct EngineParams {
