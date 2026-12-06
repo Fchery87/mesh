@@ -16,8 +16,8 @@ Add the full studio dynamics routing layer to `mesh_dsp`: Mono/Stereo/M-S matrix
 - [x] Sidechain Tilt (6 dB/oct around 1 kHz pivot, -6 to +6 dB) at +6 dB triggers measurably more GR on 5 kHz and less on 200 Hz than at -6 dB.
 - [x] `Sidechain Tap` switches between Feedback and Feed-Forward (Feed-Forward shows steeper ratio above threshold) with a click-free short crossfade.
 - [x] `Sidechain Source = External` keys gain reduction from the external sidechain buffer (with HPF/Tilt applied), and `Sidechain Listen` outputs the conditioned sidechain signal with zero GR and click-free toggling.
-- [ ] Static analytical `Auto Gain` holds integrated loudness within +/- 1.5 dB on -18 dBFS pink noise at 6 dB GR with zero live RMS pumping on a 100 ms drum transient burst.
-- [ ] K-weighted (ITU-R BS.1770) `Level-Match` estimator computes an Output trim from recent 3 s input/output windows matching integrated loudness within +/- 0.5 LU on -18 LUFS pink noise at 8 dB GR.
+- [x] Static analytical `Auto Gain` holds integrated loudness within +/- 1.5 dB on -18 dBFS pink noise at 6 dB GR with zero live RMS pumping on a 100 ms drum transient burst.
+- [x] K-weighted (ITU-R BS.1770) `Level-Match` estimator computes an Output trim from recent 3 s input/output windows matching integrated loudness within +/- 0.5 LU on -18 LUFS pink noise at 8 dB GR.
 - [ ] All automatable parameters (including stepped-UI `Input`) smooth cleanly across block boundaries so ramping them on a 1 kHz sine produces no high-pass residual spikes above -70 dBFS above 4 kHz, and CPU stays <= 1.0% real time at 48 kHz / 2x Min-Phase.
 - [x] Unhappy path handled: `Sidechain Source = External` with a null/disconnected or silent external bus produces 0 dB GR, does not crash, and passes main audio cleanly.
 - [ ] Tests cover each item above in `mesh_dsp_tests` and `analyze.py`, and the full check suite passes.
@@ -35,9 +35,11 @@ Add the full studio dynamics routing layer to `mesh_dsp`: Mono/Stereo/M-S matrix
 - Evidence: `tests/dsp/routing_and_sidechain_tests.cpp` (HPF, tilt, M/S
   crosstalk, link sweep, mono, tap, tap switch, disconnected key, listen), 99
   C++ cases, 15/15 CTest debug and release.
-- **Open:** Auto Gain, Level-Match (K-weighted BS.1770), zipper-free parameter
-  smoothing, and the matching `analyze.py` sidechain metric + renderer
-  `--external` input. The routing/sidechain DSP is the verified slice.
+- **Open:** zipper-free parameter smoothing and the matching `analyze.py`
+  sidechain/Auto-Gain/Level-Match metrics + renderer `--external` input. The
+  routing, sidechain, Auto Gain, and Level-Match DSP are verified; Auto Gain
+  uses a 1.5 s one-pole on the reported GR and Level-Match uses BS.1770
+  K-weighting at 48 kHz with a 3 s window.
 
 ## Notes
 

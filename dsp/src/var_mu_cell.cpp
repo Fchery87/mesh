@@ -84,6 +84,11 @@ void VarMuCell::updateDerived() noexcept {
         thresholdDb_[channel] = 6.0f - (3.0f * params_.channel[channel].threshold);
         biasGridVolts_[channel] = -params_.channel[channel].bias * kBiasVoltsPerStep;
     }
+    identicalChannels_ = (params_.channel[0].bias == params_.channel[1].bias) &&
+                         (params_.channel[0].threshold == params_.channel[1].threshold) &&
+                         (params_.channel[0].timeConstant == params_.channel[1].timeConstant) &&
+                         (params_.channel[0].attack == params_.channel[1].attack) &&
+                         (params_.channel[0].release == params_.channel[1].release);
 
     bool timingChanged = !timingReady_ || (sampleRate() != timingRate_);
     for (int channel = 0; (channel < 2) && !timingChanged; ++channel) {
@@ -323,15 +328,37 @@ void VarMuCell::process(GainCellBlock& block) noexcept {
                            linearGain, quiescent);
     };
 
+    const bool singleDetector = stereo && !mono && identicalChannels_ && (link >= 0.999f) &&
+                                (controlVoltage_[0] == controlVoltage_[1]);
+
     for (int i = 0; i < block.numSamples; ++i) {
         const bool shared = mono || (!stereo) ||
                             ((biasGridVolts_[0] == biasGridVolts_[1]) &&
                              (controlVoltage_[0] == controlVoltage_[1]));
 
-        float y0 = shapeForChannel(0, left[i]);
+        float y0 = 0.0f;
         float y1 = 0.0f;
-        if (stereo) {
-            y1 = shared ? shapeForChannel(0, right[i]) : shapeForChannel(1, right[i]);
+        if (shared) {
+            // Both channels normally share Bias and Control Gang, so the
+            // operating point and its table lookups are evaluated once.
+            const float gridBase = biasGridVolts_[0] - controlVoltage_[0];
+            const float positiveGrid = centered ? gridBase : (gridBase + balanceVolts);
+            const float slopeBase = curve_.slope(gridBase);
+            const float slopePositive = centered ? slopeBase : curve_.slope(positiveGrid);
+            const float linearGain = (slopePositive + slopeBase) * makeup_;
+            const float quiescent =
+                centered ? 0.0f : (curve_.current(positiveGrid) - curve_.current(gridBase));
+            y0 = shapeSample(left[i], color, gridBase, positiveGrid, slopeBase, slopePositive,
+                             linearGain, quiescent);
+            if (stereo) {
+                y1 = shapeSample(right[i], color, gridBase, positiveGrid, slopeBase, slopePositive,
+                                 linearGain, quiescent);
+            }
+        } else {
+            y0 = shapeForChannel(0, left[i]);
+            if (stereo) {
+                y1 = shapeForChannel(1, right[i]);
+            }
         }
 
         left[i] = y0;
@@ -365,14 +392,16 @@ void VarMuCell::process(GainCellBlock& block) noexcept {
                 tapBlend_ = std::min(1.0f, tapBlend_ + tapStep_);
             }
             detectorState_[0] = std::max(newLevel0, detectorState_[0] * detectorCoefficient_);
-            if (stereo && !mono) {
+            if (singleDetector) {
+                detectorState_[1] = detectorState_[0];
+            } else if (stereo && !mono) {
                 detectorState_[1] = std::max(newLevel1, detectorState_[1] * detectorCoefficient_);
             } else {
                 detectorState_[1] = detectorState_[0];
             }
 
             const float linked = std::max(detectorState_[0], detectorState_[1]);
-            const int count = (stereo && !mono) ? 2 : 1;
+            const int count = (!stereo || mono || singleDetector) ? 1 : 2;
             for (int channel = 0; channel < count; ++channel) {
                 const float detector = detectorState_[channel];
                 const float effective = ((1.0f - link) * detector) + (link * linked);

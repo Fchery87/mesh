@@ -65,8 +65,7 @@ void printUsage() {
               << "  --burst-ms <ms>      Step burst length (0 = middle half, default)\n"
               << "  --noise-seed <n>     Pink noise seed (default 1)\n"
               << "\n"
-              << "Engine options (accepted now; the passthrough engine warns that it\n"
-              << "does not apply them yet - tickets 02 to 04):\n"
+              << "Engine options:\n"
               << "  --input-db <db>      Input trim, -20..+20\n"
               << "  --threshold <0..10>  Detector threshold\n"
               << "  --bias <0..10>       Tube bias\n"
@@ -83,6 +82,9 @@ void printUsage() {
               << "  --oversampling <1|2|4|8>\n"
               << "  --phase <min|linear>\n"
               << "  --source <internal|external>\n"
+              << "  --hpf <hz>           Sidechain HPF, 0 (off) or 20..400\n"
+              << "  --tilt <db>          Sidechain tilt, -6..+6\n"
+              << "  --tap <feedback|feedforward>\n"
               << "  --listen             Sidechain listen\n"
               << "  --auto-gain          Auto Gain\n"
               << "  --unit-seed <0..9999> Unit Seed\n"
@@ -208,6 +210,18 @@ bool parseSource(const std::string& text, mesh_dsp::SidechainSource& out) {
     }
     if (text == "external") {
         out = mesh_dsp::SidechainSource::External;
+        return true;
+    }
+    return false;
+}
+
+bool parseTap(const std::string& text, mesh_dsp::SidechainTap& out) {
+    if (text == "feedback") {
+        out = mesh_dsp::SidechainTap::Feedback;
+        return true;
+    }
+    if ((text == "feedforward") || (text == "feed-forward")) {
+        out = mesh_dsp::SidechainTap::FeedForward;
         return true;
     }
     return false;
@@ -470,6 +484,26 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
             }
             options.engineParametersSpecified = true;
             options.unappliedParametersSpecified = true;
+        } else if (arg == "--hpf") {
+            if (!takeFloat("--hpf", options.engineParams.global.sidechainHpfHz)) {
+                return false;
+            }
+            options.engineParametersSpecified = true;
+        } else if (arg == "--tilt") {
+            if (!takeFloat("--tilt", options.engineParams.global.sidechainTiltDb)) {
+                return false;
+            }
+            options.engineParametersSpecified = true;
+        } else if (arg == "--tap") {
+            std::string text;
+            if (!takeValue("--tap", text)) {
+                return false;
+            }
+            if (!parseTap(text, options.engineParams.global.tap)) {
+                error = "--tap must be feedback or feedforward";
+                return false;
+            }
+            options.engineParametersSpecified = true;
         } else if (arg == "--listen") {
             options.engineParams.global.sidechainListen = true;
             options.engineParametersSpecified = true;
@@ -645,6 +679,16 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
         error = "--calibration must be between -24 and -10 dBFS";
         return false;
     }
+    if (!inRange(global.sidechainHpfHz, 0.0f, mesh_dsp::kSidechainHpfMaxHz) ||
+        ((global.sidechainHpfHz > 0.0f) && (global.sidechainHpfHz < 20.0f))) {
+        error = "--hpf must be 0 (off) or between 20 and 400 Hz";
+        return false;
+    }
+    if (!inRange(global.sidechainTiltDb, -mesh_dsp::kSidechainTiltMaxDb,
+                 mesh_dsp::kSidechainTiltMaxDb)) {
+        error = "--tilt must be between -6 and +6 dB";
+        return false;
+    }
 
     return true;
 }
@@ -732,10 +776,6 @@ int main(int argc, char** argv) {
             return kOk;
         }
 
-        if (options.unappliedParametersSpecified) {
-            std::cerr << "warning: Input/Output trim, Stereo Topology, Sidechain Source/Listen, "
-                         "and Auto Gain are accepted but not applied yet (later tickets)\n";
-        }
         if (options.inputFlagsIgnored) {
             std::cerr << "warning: signal-shaping flags (--rate/--channels/--db/--freq/"
                          "--seconds/--sweep-*/--burst-ms) are ignored with --in; the WAV's own "

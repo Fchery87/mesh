@@ -3,6 +3,7 @@
 #include <vector>
 
 #include "mesh_dsp/igain_cell.h"
+#include "mesh_dsp/loudness_meter.h"
 #include "mesh_dsp/output_stage.h"
 #include "mesh_dsp/oversampler.h"
 #include "mesh_dsp/params.h"
@@ -71,6 +72,16 @@ public:
     void setMono(bool mono) noexcept;
     [[nodiscard]] bool isMono() const noexcept { return mono_; }
 
+    // K-weighted loudness metering for Level-Match. Off by default so the
+    // realtime CPU budget does not pay for a meter that is not being watched.
+    void setMetering(bool enabled) noexcept;
+    void resetLevelMatch() noexcept;
+    [[nodiscard]] float inputLufs() const noexcept;
+    [[nodiscard]] float outputLufs() const noexcept;
+    // One-shot trim = input LUFS - output LUFS. Valid after ~3 s of metering.
+    [[nodiscard]] float levelMatchTrimDb() const noexcept;
+    [[nodiscard]] float autoGainDb() const noexcept { return autoGainDb_; }
+
 private:
     static constexpr int kMaxChannels = 2;
     static constexpr int kConfigCount = 8; // 4 factors x 2 phase modes
@@ -104,6 +115,8 @@ private:
     Transformer inputTransformer_{};
     Transformer outputTransformer_{};
     TubeOutputStage outputStage_{};
+    LoudnessMeter inputMeter_{};
+    LoudnessMeter outputMeter_{};
     int activeConfig_ = 0;
     int latency_ = 0;
     double sampleRate_ = 48000.0;
@@ -112,6 +125,8 @@ private:
     bool hasProcessed_ = false;
     bool chainActive_ = false;
     bool mono_ = false;
+    bool metering_ = false;
+    float autoGainDb_ = 0.0f;
 
     int bypassWrite_ = 0;
     int crossfadeRemaining_ = 0;

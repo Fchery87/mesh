@@ -1,6 +1,7 @@
 add_library(mesh_dsp STATIC
     src/ftz.cpp
     src/koren_curve.cpp
+    src/loudness_meter.cpp
     src/mesh_engine.cpp
     src/oversampler.cpp
     src/output_stage.cpp

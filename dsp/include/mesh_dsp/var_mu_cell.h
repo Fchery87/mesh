@@ -96,6 +96,7 @@ private:
     int builtSeed_ = 0;
     bool built_ = false;
     bool internalControl_ = true;
+    bool identicalChannels_ = true;
     // Timing state is only rebuilt when the ballistics inputs or rate change,
     // so unrelated parameter edits do not reset the RC network.
     bool timingReady_ = false;

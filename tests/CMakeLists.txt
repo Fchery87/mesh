@@ -27,6 +27,7 @@ add_executable(mesh_dsp_tests
     dsp/engine_ballistics_tests.cpp
     dsp/engine_oversampling_tests.cpp
     dsp/bench_tests.cpp
+    dsp/gain_and_loudness_tests.cpp
     dsp/routing_and_sidechain_tests.cpp
     dsp/tone_chain_tests.cpp
     dsp/oversampler_tests.cpp
