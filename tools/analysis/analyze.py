@@ -241,7 +241,8 @@ def measure_static_gr(renderer: Renderer, outdir: Path, rate: int) -> Metric:
     if baseline:
         status = "baseline"
         detail = (
-            "passthrough engine: output equals input, so gain reduction is zero by construction"
+            "no detector yet: the default engine path has no gain reduction; the cell's static "
+            "curve is reachable with --cell varmu, and the detector lands in ticket 03"
         )
     elif monotonic and plausible:
         status = "ok"
@@ -332,7 +333,7 @@ def measure_step_timing(
             status="baseline",
             value=finite(steady_gr),
             unit="dB steady GR",
-            detail="no gain reduction detected; attack/release are undefined until the gain cell lands",
+            detail="no gain reduction over time yet; the timing network lands in ticket 03",
             threshold="RC1: 0.2 ms attack / 0.3 s release",
             plot=plot,
             extra={"steady_gr_db": steady_gr, "attack_ms": None, "release_ms": None},
@@ -966,7 +967,10 @@ def main(argv: list[str] | None = None) -> int:
 
         metadata = {
             "renderer": str(renderer_path),
-            "engine_stage": "ticket 01 scaffold (sanitizing passthrough)",
+            "engine_stage": (
+                "ticket 02: static VarMuCell available via --cell varmu; "
+                "default engine path is passthrough until ticket 03"
+            ),
             "python": platform.python_version(),
             "numpy": np.__version__,
             "soundfile": sf.__version__,
