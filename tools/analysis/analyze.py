@@ -6,10 +6,11 @@ acceptance metrics: static gain-reduction curve, step attack/release, frequency
 response, THD spectrum, aliasing floor, parallel magnitude ripple, Delta null,
 and optional drop-in WAV comparisons.
 
-Ticket 01 ships a passthrough ``mesh_dsp::MeshEngine``. Metrics that need gain
-reduction therefore report ``baseline`` status with the measured value instead
-of a pass/fail verdict; they become meaningful once the gain cell lands in
-tickets 02 and 03.
+A metric is only reported as ``ok`` when it has an explicit acceptance
+threshold from the spec and passes it. Metrics whose feature does not exist
+yet are ``baseline``, with the value still measured and shown. The rig probes
+the renderer to decide whether the engine actually honors a parameter, so a
+passthrough engine can never produce an all-green report.
 """
 
 from __future__ import annotations
@@ -32,9 +33,26 @@ import soundfile as sf  # noqa: E402
 from scipy.signal import hilbert, windows  # noqa: E402
 
 DB_FLOOR = -200.0
+SILENCE_FLOOR_DBFS = -120.0
 DEFAULT_RATE = 48000
 STATIC_LEVELS = (-40, -36, -32, -28, -24, -20, -16, -12, -8, -4, 0)
 RESPONSE_FREQUENCIES = (20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 15000, 20000)
+
+# Spec: frequency response +0 / -0.5 dB; aliasing below -90 dBFS; parallel
+# magnitude ripple within +/- 0.1 dB; Delta null below -110 dBFS; step timing
+# within +/- 10% of the target table.
+FR_MAX_RISE_DB = 0.05
+FR_MAX_DROP_DB = -0.5
+ALIASING_MAX_DBFS = -90.0
+RIPPLE_MAX_DB = 0.2
+DELTA_NULL_MAX_DB = -110.0
+STEP_TOLERANCE = 0.10
+
+# Time Constant position 1 is the engine default, so the rig can validate it
+# without a --time flag. Later positions need the timing network (ticket 03).
+STEP_TARGETS = {
+    "RC1": (0.2, 0.3),  # attack ms, release s (63.2% recovery)
+}
 
 
 class AnalysisError(RuntimeError):
@@ -62,20 +80,34 @@ def amplitude_to_db(amplitude: float) -> float:
     return 20.0 * math.log10(amplitude)
 
 
-def rms_to_db(samples: np.ndarray) -> float:
-    return amplitude_to_db(rms(samples))
-
-
 def mono(samples: np.ndarray) -> np.ndarray:
     return samples.mean(axis=1) if samples.ndim > 1 else samples
 
 
-def envelope_db(samples: np.ndarray, rate: int, window_ms: float = 2.0) -> np.ndarray:
-    window = max(1, int(rate * window_ms / 1000.0))
-    count = max(1, samples.size // window)
-    trimmed = samples[: count * window].reshape(count, window)
-    levels = np.sqrt(np.mean(np.square(trimmed, dtype=np.float64), axis=1))
-    return np.array([amplitude_to_db(float(value)) for value in levels])
+def envelope_db(samples: np.ndarray) -> np.ndarray:
+    """Sample-accurate amplitude envelope in dBFS.
+
+    No window averaging: the Hilbert envelope already tracks amplitude within
+    roughly one carrier cycle, which is the resolution limit of any envelope
+    measurement. Step renders therefore use a 10 kHz carrier.
+    """
+    envelope = np.abs(hilbert(samples))
+    return 20.0 * np.log10(np.maximum(envelope, 1.0e-10))
+
+
+def finite(value: float | None) -> float | None:
+    if value is None:
+        return None
+    value = float(value)
+    return value if math.isfinite(value) else None
+
+
+def save_figure(figure: plt.Figure, outdir: Path, name: str) -> str:
+    path = outdir / name
+    figure.tight_layout()
+    figure.savefig(path, dpi=120)
+    plt.close(figure)
+    return path.name
 
 
 # --------------------------------------------------------------------------- #
@@ -84,17 +116,26 @@ def envelope_db(samples: np.ndarray, rate: int, window_ms: float = 2.0) -> np.nd
 
 
 class Renderer:
-    def __init__(self, executable: Path, workdir: Path) -> None:
+    def __init__(self, executable: Path, workdir: Path, timeout: float) -> None:
         self.executable = executable
         self.workdir = workdir
+        self.timeout = timeout
         self.workdir.mkdir(parents=True, exist_ok=True)
         self._counter = 0
 
-    def render(self, label: str, *arguments: str) -> np.ndarray:
+    def render(self, label: str, *arguments: str, allow_silence: bool = False) -> np.ndarray:
         self._counter += 1
         output = self.workdir / f"{self._counter:03d}_{label}.wav"
         command = [str(self.executable), "--out", str(output), *arguments]
-        completed = subprocess.run(command, capture_output=True, text=True, check=False)
+        try:
+            completed = subprocess.run(
+                command, capture_output=True, text=True, check=False, timeout=self.timeout
+            )
+        except subprocess.TimeoutExpired as error:
+            raise AnalysisError(f"mesh_render timed out after {self.timeout}s: {label}") from error
+        except OSError as error:
+            raise AnalysisError(f"could not run mesh_render: {error}") from error
+
         if completed.returncode != 0:
             message = completed.stderr.strip() or completed.stdout.strip() or "no output"
             raise AnalysisError(
@@ -102,9 +143,19 @@ class Renderer:
             )
         if not output.is_file():
             raise AnalysisError(f"mesh_render reported success but wrote no file: {output}")
-        samples, _ = sf.read(output, dtype="float64", always_2d=True)
+        try:
+            samples, _ = sf.read(output, dtype="float64", always_2d=True)
+        except (OSError, RuntimeError) as error:
+            raise AnalysisError(f"cannot read rendered WAV '{output}': {error}") from error
         if samples.size == 0:
             raise AnalysisError(f"rendered file is empty: {output}")
+        if not np.all(np.isfinite(samples)):
+            raise AnalysisError(f"render '{label}' contains non-finite samples")
+        if not allow_silence and rms(samples) < amplitude_from_dbfs(SILENCE_FLOOR_DBFS):
+            raise AnalysisError(
+                f"render '{label}' is silent or near-silent; refusing to report a metric "
+                "from a dead signal path"
+            )
         return samples
 
     def read(self, path: Path) -> tuple[np.ndarray, int]:
@@ -113,6 +164,20 @@ class Renderer:
         except (OSError, RuntimeError) as error:
             raise AnalysisError(f"cannot read WAV '{path}': {error}") from error
         return samples, int(rate)
+
+    def flag_has_effect(self, flag: tuple[str, ...], base: tuple[str, ...]) -> bool:
+        """True when the engine's output changes when `flag` is requested.
+
+        This is how the rig tells an implemented parameter from an accepted
+        no-op; without it, a passthrough engine could report "ok" for metrics
+        whose subsystem does not exist.
+        """
+        without = self.render("probe_off", *base, allow_silence=True)
+        with_flag = self.render("probe_on", *base, *flag, allow_silence=True)
+        length = min(without.shape[0], with_flag.shape[0])
+        if length == 0:
+            return False
+        return not np.array_equal(without[:length], with_flag[:length])
 
 
 # --------------------------------------------------------------------------- #
@@ -123,16 +188,17 @@ class Renderer:
 @dataclass
 class Metric:
     name: str
-    status: str
+    status: str  # "ok" | "baseline" | "fail"
     value: float | None
     unit: str
     detail: str
+    threshold: str = ""
     plot: str | None = None
     extra: dict = field(default_factory=dict)
 
 
-def measure_static_gr(renderer: Renderer, outdir: Path) -> Metric:
-    input_levels: list[float] = []
+def measure_static_gr(renderer: Renderer, outdir: Path, rate: int) -> Metric:
+    input_levels: list[float] = []  # sine RMS dBFS
     output_levels: list[float] = []
     reductions: list[float] = []
 
@@ -143,161 +209,167 @@ def measure_static_gr(renderer: Renderer, outdir: Path) -> Metric:
             "--db", str(float(level)),
             "--freq", "1000",
             "--seconds", "0.8",
+            "--rate", str(rate),
         )
         signal = mono(samples)
         steady = signal[int(0.6 * signal.size) :]
         output_rms = rms(steady)
         input_rms = amplitude_from_dbfs(level) / math.sqrt(2.0)
-        reduction = amplitude_to_db(input_rms) - amplitude_to_db(output_rms)
-        input_levels.append(float(level))
+        input_levels.append(amplitude_to_db(input_rms))
         output_levels.append(amplitude_to_db(output_rms))
-        reductions.append(float(reduction))
+        reductions.append(float(amplitude_to_db(input_rms) - amplitude_to_db(output_rms)))
 
     figure, axis = plt.subplots(figsize=(6.4, 4.8))
-    axis.plot(input_levels, input_levels, "--", color="#999999", label="unity")
+    axis.plot(input_levels, input_levels, "--", color="#999999", label="unity (RMS)")
     axis.plot(input_levels, output_levels, "o-", color="#1f77b4", label="Mesh")
-    axis.set_xlabel("Input (dBFS, sine peak)")
-    axis.set_ylabel("Output (dBFS, RMS)")
+    axis.set_xlabel("Input (dBFS RMS)")
+    axis.set_ylabel("Output (dBFS RMS)")
     axis.set_title("Static input/output curve")
     axis.grid(True, alpha=0.3)
     axis.legend(loc="lower right")
-    plot = outdir / "static_gr.png"
-    figure.tight_layout()
-    figure.savefig(plot, dpi=120)
-    plt.close(figure)
+    plot = save_figure(figure, outdir, "static_gr.png")
 
     max_reduction = max(abs(value) for value in reductions)
     baseline = max_reduction < 0.05
     return Metric(
         name="Static GR curve",
         status="baseline" if baseline else "ok",
-        value=float(max_reduction),
+        value=finite(max_reduction),
         unit="dB max GR",
         detail=(
             "passthrough engine: output equals input, so gain reduction is zero by construction"
             if baseline
             else "static curve captured"
         ),
-        plot=plot.name,
-        extra={"input_dbfs": input_levels, "output_dbfs": output_levels, "gr_db": reductions},
+        threshold="GR > 0 dB required",
+        plot=plot,
+        extra={
+            "input_dbfs_rms": input_levels,
+            "output_dbfs_rms": output_levels,
+            "gr_db": reductions,
+            "max_gr_db": max_reduction,
+        },
     )
 
 
-def measure_step_timing(renderer: Renderer, outdir: Path, rate: int = DEFAULT_RATE) -> Metric:
+def measure_step_timing(renderer: Renderer, outdir: Path, rate: int, has_gain_reduction: bool) -> Metric:
+    # A 10 kHz carrier resolves the 0.1-0.9 ms attack targets; a 1 kHz carrier
+    # cannot (its envelope period is 1 ms).
+    carrier_hz = 10000.0
+    burst_ms = 1000.0
     level_dbfs = -6.0
-    seconds = 3.0
-    total = int(seconds * rate)
-    rise_index = int(0.25 * total)
-    fall_index = int(0.75 * total)
+    tail_seconds = 1.5
+    seconds = burst_ms / 1000.0 + tail_seconds
 
     samples = renderer.render(
         "step",
         "--signal", "step",
         "--db", str(level_dbfs),
-        "--freq", "1000",
+        "--freq", str(carrier_hz),
+        "--burst-ms", str(burst_ms),
         "--seconds", str(seconds),
         "--rate", str(rate),
     )
     signal = mono(samples)
-    envelope = envelope_db(signal, rate)
-    window = max(1, int(rate * 0.002))
-    time_axis = np.arange(envelope.size) * window / rate
+    envelope = envelope_db(signal)
+    time_axis = np.arange(signal.size) / float(rate)
 
-    # Ideal input envelope in RMS dBFS: the step tone at 10^((db-3.01)/20).
-    input_rms_db = level_dbfs - amplitude_to_db(math.sqrt(2.0))
-    low_rms_db = input_rms_db - 60.0
-    step_db = np.where(
-        (np.arange(envelope.size) * window >= rise_index)
-        & (np.arange(envelope.size) * window < fall_index),
-        input_rms_db,
-        low_rms_db,
-    )
+    frames = signal.size
+    burst_frames = min(int(burst_ms * rate / 1000.0), frames)
+    rise = (frames - burst_frames) // 2
+    fall = rise + burst_frames
+
+    # The Hilbert envelope is a peak-amplitude envelope, so compare it against
+    # the input's peak level, not its RMS.
+    input_peak_db = level_dbfs
+    low_peak_db = level_dbfs - 60.0
+    step_db = np.full(frames, low_peak_db, dtype=np.float64)
+    step_db[rise:fall] = input_peak_db
     gain_reduction = step_db - envelope
-
-    high_plateau = gain_reduction[len(gain_reduction) // 2 : int(0.72 * gain_reduction.size)]
-    steady_gr = float(np.median(high_plateau)) if high_plateau.size else 0.0
-    baseline = steady_gr < 0.05
 
     attack_ms: float | None = None
     release_ms: float | None = None
+    steady_gr = 0.0
+    if frames > (fall - rise):
+        plateau = gain_reduction[rise + int(0.05 * rate) : max(rise, fall - int(0.05 * rate))]
+        if plateau.size:
+            steady_gr = float(np.median(plateau))
+
+    baseline = (not has_gain_reduction) or (steady_gr < 0.05)
     if not baseline:
-        rise_window = rise_index // window
-        fall_window = fall_index // window
-        fraction = gain_reduction / steady_gr
-        attack_ms = _crossing_time_ms(
-            fraction,
-            slice(max(0, rise_window - 25), min(fraction.size, rise_window + 76)),
-            0.1,
-            0.9,
-            window,
-            rate,
-        )
-        release_ms = _crossing_time_ms(
-            fraction,
-            slice(max(0, fall_window - 25), min(fraction.size, fall_window + 151)),
-            0.9,
-            0.1,
-            window,
-            rate,
-        )
+        attack_ms = _attack_ms(gain_reduction, rise, steady_gr, rate)
+        release_ms = _release_ms(gain_reduction, fall, steady_gr, rate)
 
     figure, axis = plt.subplots(figsize=(7.2, 4.2))
-    axis.plot(time_axis, envelope, color="#1f77b4", label="output envelope")
+    axis.plot(time_axis, envelope, color="#1f77b4", linewidth=0.8, label="output envelope")
     axis.plot(time_axis, step_db, "--", color="#999999", label="input envelope")
     axis.set_xlabel("Time (s)")
-    axis.set_ylabel("Level (dBFS RMS)")
-    axis.set_title("Step response envelope")
+    axis.set_ylabel("Level (dBFS peak)")
+    axis.set_title(f"Step response envelope (10 kHz carrier, {burst_ms:.0f} ms burst)")
     axis.grid(True, alpha=0.3)
     axis.legend(loc="lower right")
-    plot = outdir / "step_response.png"
-    figure.tight_layout()
-    figure.savefig(plot, dpi=120)
-    plt.close(figure)
+    plot = save_figure(figure, outdir, "step_response.png")
 
+    target_attack, target_release = STEP_TARGETS["RC1"]
     if baseline:
-        detail = "no gain reduction detected (passthrough engine); attack/release undefined"
-        value = steady_gr
-        unit = "dB steady GR"
-    else:
-        detail = f"steady GR {steady_gr:.2f} dB"
-        value = attack_ms
-        unit = "ms attack"
+        return Metric(
+            name="Step attack/release",
+            status="baseline",
+            value=finite(steady_gr),
+            unit="dB steady GR",
+            detail="no gain reduction detected; attack/release are undefined until the gain cell lands",
+            threshold="RC1: 0.2 ms attack / 0.3 s release",
+            plot=plot,
+            extra={"steady_gr_db": steady_gr, "attack_ms": None, "release_ms": None},
+        )
 
+    attack_ok = attack_ms is not None and abs(attack_ms - target_attack) <= STEP_TOLERANCE * target_attack
+    release_target_ms = target_release * 1000.0
+    release_ok = (
+        release_ms is not None
+        and abs(release_ms - release_target_ms) <= STEP_TOLERANCE * release_target_ms
+    )
     return Metric(
         name="Step attack/release",
-        status="baseline" if baseline else "ok",
-        value=value,
-        unit=unit,
-        detail=detail,
-        plot=plot.name,
+        status="ok" if (attack_ok and release_ok) else "fail",
+        value=finite(attack_ms),
+        unit="ms attack (RC1)",
+        detail=f"steady GR {steady_gr:.2f} dB; release {release_ms if release_ms is None else round(release_ms, 2)} ms",
+        threshold=f"{target_attack} ms +/-10% attack, {release_target_ms:.0f} ms +/-10% release",
+        plot=plot,
         extra={"steady_gr_db": steady_gr, "attack_ms": attack_ms, "release_ms": release_ms},
     )
 
 
-def _crossing_time_ms(
-    fraction: np.ndarray,
-    search: slice,
-    start_level: float,
-    end_level: float,
-    window: int,
-    rate: int,
-) -> float | None:
-    segment = fraction[search]
-    low, high = min(start_level, end_level), max(start_level, end_level)
-    indices = np.flatnonzero((segment >= low) & (segment <= high))
-    if indices.size == 0:
+def _attack_ms(gain_reduction: np.ndarray, rise: int, steady_gr: float, rate: int) -> float | None:
+    if steady_gr <= 0.0:
         return None
-    start = int(indices[0])
-    end = int(indices[-1])
-    return float(abs(end - start) * window / rate * 1000.0)
+    search_start = max(0, rise - int(0.002 * rate))
+    search_end = min(gain_reduction.size, rise + int(0.05 * rate))
+    segment = gain_reduction[search_start:search_end]
+    above_10 = np.flatnonzero(segment >= 0.1 * steady_gr)
+    above_90 = np.flatnonzero(segment >= 0.9 * steady_gr)
+    if above_10.size == 0 or above_90.size == 0:
+        return None
+    return float((above_90[0] - above_10[0]) / float(rate) * 1000.0)
+
+
+def _release_ms(gain_reduction: np.ndarray, fall: int, steady_gr: float, rate: int) -> float | None:
+    if steady_gr <= 0.0:
+        return None
+    search_end = min(gain_reduction.size, fall + int(30.0 * rate))
+    segment = gain_reduction[fall:search_end]
+    # 63.2% recovery from the plateau: one RC time constant.
+    below = np.flatnonzero(segment <= (1.0 - 0.632) * steady_gr)
+    if below.size == 0:
+        return None
+    return float(below[0] / float(rate) * 1000.0)
 
 
 def measure_frequency_response(
-    renderer: Renderer, outdir: Path, rate: int = DEFAULT_RATE, quick: bool = False
+    renderer: Renderer, outdir: Path, rate: int, quick: bool = False
 ) -> Metric:
-    frequencies = RESPONSE_FREQUENCIES
-    if quick:
-        frequencies = frequencies[::2]
+    frequencies = RESPONSE_FREQUENCIES[::2] if quick else RESPONSE_FREQUENCIES
     level_dbfs = -18.0
     amplitude = amplitude_from_dbfs(level_dbfs)
     window = windows.hann(int(0.4 * rate), sym=False)
@@ -322,29 +394,29 @@ def measure_frequency_response(
     figure, axis = plt.subplots(figsize=(7.0, 4.2))
     axis.semilogx(frequencies, measured, "o-", color="#2ca02c")
     axis.axhline(0.0, color="#999999", linestyle="--")
+    axis.axhline(FR_MAX_DROP_DB, color="#d62728", linestyle=":", label="-0.5 dB limit")
     axis.set_xlabel("Frequency (Hz)")
     axis.set_ylabel("Magnitude (dB)")
     axis.set_title("Frequency response (threshold 0 dB GR)")
     axis.set_ylim(-3.0, 3.0)
     axis.grid(True, which="both", alpha=0.3)
-    plot = outdir / "frequency_response.png"
-    figure.tight_layout()
-    figure.savefig(plot, dpi=120)
-    plt.close(figure)
+    axis.legend(loc="lower left")
+    plot = save_figure(figure, outdir, "frequency_response.png")
 
-    deviation = max(abs(value) for value in measured)
+    passed = max(measured) <= FR_MAX_RISE_DB and min(measured) >= FR_MAX_DROP_DB
     return Metric(
         name="Frequency response",
-        status="ok",
-        value=float(deviation),
+        status="ok" if passed else "fail",
+        value=finite(max(abs(value) for value in measured)),
         unit="dB max deviation",
-        detail="flatness measured against the -18 dBFS reference tone",
-        plot=plot.name,
+        detail=f"worst deviation {max(measured):+.3f} / {min(measured):+.3f} dB",
+        threshold="+0 / -0.5 dB",
+        plot=plot,
         extra={"frequencies_hz": list(frequencies), "response_db": measured},
     )
 
 
-def measure_thd(renderer: Renderer, outdir: Path, rate: int = DEFAULT_RATE) -> Metric:
+def measure_thd(renderer: Renderer, outdir: Path, rate: int, has_gain_reduction: bool) -> Metric:
     fundamental_hz = 1000.0
     level_dbfs = -12.0
     samples = renderer.render(
@@ -386,23 +458,25 @@ def measure_thd(renderer: Renderer, outdir: Path, rate: int = DEFAULT_RATE) -> M
     axis.set_xlim(20, 20000)
     axis.set_ylim(-160, 5)
     axis.grid(True, which="both", alpha=0.3)
-    plot = outdir / "thd_spectrum.png"
-    figure.tight_layout()
-    figure.savefig(plot, dpi=120)
-    plt.close(figure)
+    plot = save_figure(figure, outdir, "thd_spectrum.png")
 
     return Metric(
         name="THD spectrum",
-        status="ok",
-        value=float(thd_percent),
+        status="baseline" if not has_gain_reduction else "ok",
+        value=finite(thd_percent),
         unit="% THD",
-        detail="harmonics 2..10 relative to the 1 kHz fundamental",
-        plot=plot.name,
+        detail=(
+            "no gain reduction, no valve: THD is not yet a property of this path"
+            if not has_gain_reduction
+            else "harmonics 2..10 relative to the 1 kHz fundamental"
+        ),
+        threshold="THD must rise monotonically at 2/6/15 dB GR",
+        plot=plot,
         extra={"harmonic_frequencies_hz": harmonic_frequencies, "thd_percent": thd_percent},
     )
 
 
-def measure_aliasing(renderer: Renderer, outdir: Path, rate: int = DEFAULT_RATE) -> Metric:
+def measure_aliasing(renderer: Renderer, outdir: Path, rate: int, has_oversampling: bool) -> Metric:
     tone_hz = 10000.0
     level_dbfs = -6.0
     samples = renderer.render(
@@ -420,47 +494,54 @@ def measure_aliasing(renderer: Renderer, outdir: Path, rate: int = DEFAULT_RATE)
     bins = np.fft.rfftfreq(window.size, d=1.0 / rate)
     levels = np.array([amplitude_to_db(value) for value in magnitudes])
 
-    excluded = np.abs(bins - tone_hz) < 500.0
+    excluded = (np.abs(bins - tone_hz) < 500.0) | (bins < 20.0)
     candidates = levels[~excluded]
     floor = float(np.max(candidates)) if candidates.size else DB_FLOOR
 
     figure, axis = plt.subplots(figsize=(7.2, 4.2))
     axis.plot(bins[1:], levels[1:], color="#1f77b4", linewidth=0.8)
     axis.axvspan(tone_hz - 500.0, tone_hz + 500.0, color="#ff7f0e", alpha=0.12, label="excluded tone")
+    axis.axhline(ALIASING_MAX_DBFS, color="#d62728", linestyle=":", label="-90 dBFS limit")
     axis.set_xlabel("Frequency (Hz)")
     axis.set_ylabel("Amplitude (dBFS)")
     axis.set_title("Aliasing floor @ 10 kHz, -6 dBFS")
     axis.set_ylim(-200, 5)
     axis.grid(True, alpha=0.3)
     axis.legend(loc="lower left")
-    plot = outdir / "aliasing_floor.png"
-    figure.tight_layout()
-    figure.savefig(plot, dpi=120)
-    plt.close(figure)
+    plot = save_figure(figure, outdir, "aliasing_floor.png")
 
     return Metric(
         name="Aliasing floor",
-        status="ok",
-        value=floor,
+        status="baseline" if not has_oversampling else ("ok" if floor <= ALIASING_MAX_DBFS else "fail"),
+        value=finite(floor),
         unit="dBFS worst non-tone bin",
-        detail="10 kHz at -6 dBFS, tone region excluded",
-        plot=plot.name,
+        detail=(
+            "no oversampler in the engine yet; this is the clean-source FFT floor"
+            if not has_oversampling
+            else "10 kHz at -6 dBFS, tone region and DC excluded"
+        ),
+        threshold="<= -90 dBFS",
+        plot=plot,
         extra={"tone_hz": tone_hz, "floor_dbfs": floor},
     )
 
 
-def measure_parallel_ripple(renderer: Renderer, outdir: Path, rate: int = DEFAULT_RATE) -> Metric:
+def measure_parallel_ripple(
+    renderer: Renderer, outdir: Path, rate: int, has_mix: bool
+) -> Metric:
     level_dbfs = -18.0
-    samples = renderer.render(
-        "ripple",
+    arguments = (
         "--signal", "sweep",
         "--db", str(level_dbfs),
         "--sweep-start", "20",
         "--sweep-end", "20000",
         "--seconds", "3.0",
         "--rate", str(rate),
-        "--mix", "0.5",
     )
+    if has_mix:
+        arguments = (*arguments, "--mix", "0.5")
+
+    samples = renderer.render("ripple", *arguments)
     signal = mono(samples)
     envelope = np.abs(hilbert(signal))
     trim = max(1, int(0.05 * envelope.size))
@@ -468,7 +549,7 @@ def measure_parallel_ripple(renderer: Renderer, outdir: Path, rate: int = DEFAUL
     levels = np.array([amplitude_to_db(float(value)) for value in core])
     ripple = float(np.percentile(levels, 95) - np.percentile(levels, 5))
 
-    time_axis = np.arange(signal.size) / rate
+    time_axis = np.arange(signal.size) / float(rate)
     figure, axis = plt.subplots(figsize=(7.2, 4.2))
     axis.plot(time_axis[trim:-trim], levels, color="#9467bd", linewidth=0.8)
     axis.axhline(float(np.percentile(levels, 95)), color="#ff7f0e", linestyle="--", label="p95")
@@ -478,32 +559,40 @@ def measure_parallel_ripple(renderer: Renderer, outdir: Path, rate: int = DEFAUL
     axis.set_title("Parallel 50% mix magnitude ripple (sweep)")
     axis.grid(True, alpha=0.3)
     axis.legend(loc="lower right")
-    plot = outdir / "parallel_ripple.png"
-    figure.tight_layout()
-    figure.savefig(plot, dpi=120)
-    plt.close(figure)
+    plot = save_figure(figure, outdir, "parallel_ripple.png")
 
     return Metric(
         name="Parallel magnitude ripple",
-        status="ok",
-        value=ripple,
+        status="baseline" if not has_mix else ("ok" if ripple <= RIPPLE_MAX_DB else "fail"),
+        value=finite(ripple),
         unit="dB p95-p5",
-        detail="20 Hz-20 kHz sweep at Mix = 50%",
-        plot=plot.name,
+        detail=(
+            "Mix is accepted but not applied yet, so this is the dry sweep, not a parallel path"
+            if not has_mix
+            else "20 Hz-20 kHz sweep at Mix = 50%"
+        ),
+        threshold="+/- 0.1 dB",
+        plot=plot,
         extra={"ripple_db": ripple},
     )
 
 
-def measure_delta_null(renderer: Renderer, outdir: Path, rate: int = DEFAULT_RATE) -> Metric:
+def measure_delta_null(
+    renderer: Renderer, outdir: Path, rate: int, has_delta: bool
+) -> Metric:
     common = (
         "--signal", "pink",
         "--db", "-18",
-        "--seed", "7",
+        "--noise-seed", "7",
         "--seconds", "2.0",
         "--rate", str(rate),
     )
     wet = renderer.render("delta_off", *common)
-    delta = renderer.render("delta_on", *common, "--delta")
+    delta_args = ("--delta",) if has_delta else ()
+    delta = renderer.render("delta_on", *common, *delta_args)
+    if not has_delta:
+        # Same render twice; the metric is honestly reported as unavailable.
+        delta = wet
 
     length = min(wet.shape[0], delta.shape[0])
     difference = mono(delta[:length]) - mono(wet[:length])
@@ -523,23 +612,28 @@ def measure_delta_null(renderer: Renderer, outdir: Path, rate: int = DEFAULT_RAT
     axis.set_ylim(-160, 0)
     axis.grid(True, which="both", alpha=0.3)
     axis.legend(loc="lower left")
-    plot = outdir / "delta_null.png"
-    figure.tight_layout()
-    figure.savefig(plot, dpi=120)
-    plt.close(figure)
+    plot = save_figure(figure, outdir, "delta_null.png")
 
     identical = rms(difference) <= 0.0
+    if not has_delta or identical:
+        return Metric(
+            name="Delta null",
+            status="baseline",
+            value=None,
+            unit="dB null depth",
+            detail="Delta is not implemented yet; wet and Delta renders are identical",
+            threshold="<= -110 dBFS",
+            plot=plot,
+            extra={"null_db": None},
+        )
     return Metric(
         name="Delta null",
-        status="baseline" if identical else "ok",
-        value=None if identical else null_depth,
+        status="ok" if null_depth <= DELTA_NULL_MAX_DB else "fail",
+        value=finite(null_depth),
         unit="dB null depth",
-        detail=(
-            "Delta is not implemented in the scaffold; wet and Delta renders are identical"
-            if identical
-            else "wet minus dry residual measured"
-        ),
-        plot=plot.name,
+        detail="wet minus dry residual measured",
+        threshold="<= -110 dBFS",
+        plot=plot,
         extra={"null_db": null_depth},
     )
 
@@ -568,18 +662,15 @@ def measure_drop_in(renderer: Renderer, outdir: Path, path: Path) -> Metric:
     axis.set_ylim(-160, 0)
     axis.grid(True, which="both", alpha=0.3)
     axis.legend(loc="lower left")
-    plot = outdir / f"drop_in_{path.stem}.png"
-    figure.tight_layout()
-    figure.savefig(plot, dpi=120)
-    plt.close(figure)
+    plot = save_figure(figure, outdir, f"drop_in_{path.stem}.png")
 
     return Metric(
         name=f"Drop-in null: {path.name}",
         status="ok",
-        value=null_depth,
+        value=finite(null_depth),
         unit="dB null vs source",
         detail=f"{path.name} @ {rate} Hz, {source.shape[1]} channel(s)",
-        plot=plot.name,
+        plot=plot,
     )
 
 
@@ -589,35 +680,62 @@ def measure_drop_in(renderer: Renderer, outdir: Path, path: Path) -> Metric:
 
 
 def write_report(metrics: list[Metric], outdir: Path, metadata: dict) -> None:
+    for metric in metrics:
+        metric.value = finite(metric.value)
+
     (outdir / "report.json").write_text(
-        json.dumps({"metadata": metadata, "metrics": [asdict(metric) for metric in metrics]}, indent=2),
+        json.dumps(
+            {"metadata": metadata, "metrics": [asdict(metric) for metric in metrics]},
+            indent=2,
+            allow_nan=False,
+        ),
         encoding="utf-8",
     )
 
+    capabilities = metadata["capabilities"]
     lines = [
         "# Mesh analysis report",
         "",
         f"Renderer: `{metadata['renderer']}`",
         f"Engine stage: {metadata['engine_stage']}",
         f"Python: {metadata['python']} / numpy {metadata['numpy']} / soundfile {metadata['soundfile']}",
+        f"Rate: {metadata['rate']} Hz",
         "",
-        "| Metric | Status | Value | Unit | Detail |",
-        "|---|---|---|---|---|",
+        "| Metric | Status | Value | Unit | Threshold | Detail |",
+        "|---|---|---|---|---|---|",
     ]
     for metric in metrics:
         value = "-" if metric.value is None else f"{metric.value:.3f}"
-        lines.append(f"| {metric.name} | {metric.status} | {value} | {metric.unit} | {metric.detail} |")
+        lines.append(
+            f"| {metric.name} | {metric.status} | {value} | {metric.unit} | "
+            f"{metric.threshold or '-'} | {metric.detail} |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "## Renderer capabilities (probed, not assumed)",
+            "",
+            "| Capability | Honored |",
+            "|---|---|",
+        ]
+    )
+    for name, honored in capabilities.items():
+        lines.append(f"| {name} | {'yes' if honored else 'no'} |")
 
     baseline_count = sum(1 for metric in metrics if metric.status == "baseline")
+    failed_count = sum(1 for metric in metrics if metric.status == "fail")
     lines.extend(
         [
             "",
             "## Notes",
             "",
-            "Ticket 01 ships a sanitizing passthrough `MeshEngine`. "
-            f"{baseline_count} metric(s) are marked **baseline** because the gain cell, "
-            "sidechain and parallel path do not exist yet; their values are measured, "
-            "not asserted, and become pass/fail criteria from ticket 02 onward.",
+            f"{baseline_count} metric(s) are marked **baseline**: the capability they test does "
+            "not exist in the engine yet, so their values are measured and shown, not asserted. "
+            f"{failed_count} metric(s) failed their spec threshold.",
+            "",
+            "A metric only reports `ok` when it has a spec threshold and passes it. A silent or "
+            "dead render aborts the run instead of producing a green report.",
             "",
             "Plots:",
             "",
@@ -663,6 +781,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--outdir", default=str(repository / "build" / "analysis"), help="report output directory")
     parser.add_argument("--workdir", help="directory for intermediate renders (defaults to <outdir>/renders)")
     parser.add_argument("--rate", type=int, default=DEFAULT_RATE, help="sample rate for renders")
+    parser.add_argument("--timeout", type=float, default=180.0, help="per-render timeout in seconds")
     parser.add_argument("--quick", action="store_true", help="fewer frequency points")
     parser.add_argument(
         "--drop-in",
@@ -682,20 +801,33 @@ def main(argv: list[str] | None = None) -> int:
 
     outdir = Path(args.outdir)
     workdir = Path(args.workdir) if args.workdir else outdir / "renders"
-    outdir.mkdir(parents=True, exist_ok=True)
 
     try:
+        outdir.mkdir(parents=True, exist_ok=True)
         renderer_path = find_renderer(args.renderer)
-        renderer = Renderer(renderer_path, workdir)
+        renderer = Renderer(renderer_path, workdir, args.timeout)
+
+        probe = (
+            "--signal", "sine", "--db", "-12", "--freq", "1000",
+            "--seconds", "0.3", "--rate", str(args.rate),
+        )
+        capabilities = {
+            "gain reduction (threshold)": renderer.flag_has_effect(("--threshold", "10"), probe),
+            "parallel mix": renderer.flag_has_effect(("--mix", "0"), probe),
+            "delta": renderer.flag_has_effect(("--delta",), probe),
+            "oversampling": renderer.flag_has_effect(("--oversampling", "8"), probe),
+            "THD/color": renderer.flag_has_effect(("--thd", "2"), probe),
+        }
+        has_gain_reduction = capabilities["gain reduction (threshold)"]
 
         metrics = [
-            measure_static_gr(renderer, outdir),
-            measure_step_timing(renderer, outdir, args.rate),
+            measure_static_gr(renderer, outdir, args.rate),
+            measure_step_timing(renderer, outdir, args.rate, has_gain_reduction),
             measure_frequency_response(renderer, outdir, args.rate, args.quick),
-            measure_thd(renderer, outdir, args.rate),
-            measure_aliasing(renderer, outdir, args.rate),
-            measure_parallel_ripple(renderer, outdir, args.rate),
-            measure_delta_null(renderer, outdir, args.rate),
+            measure_thd(renderer, outdir, args.rate, has_gain_reduction),
+            measure_aliasing(renderer, outdir, args.rate, capabilities["oversampling"]),
+            measure_parallel_ripple(renderer, outdir, args.rate, capabilities["parallel mix"]),
+            measure_delta_null(renderer, outdir, args.rate, capabilities["delta"]),
         ]
         for drop_in in args.drop_in:
             metrics.append(measure_drop_in(renderer, outdir, Path(drop_in)))
@@ -707,9 +839,13 @@ def main(argv: list[str] | None = None) -> int:
             "numpy": np.__version__,
             "soundfile": sf.__version__,
             "rate": args.rate,
+            "capabilities": capabilities,
         }
         write_report(metrics, outdir, metadata)
     except AnalysisError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    except OSError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
 

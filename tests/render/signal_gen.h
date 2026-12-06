@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string>
 
-#include "wav_io.h"
+#include "audio_buffer.h"
 
 namespace mesh_render {
 
@@ -23,6 +23,8 @@ struct SignalSpec {
     int sampleRate = 48000;
     int channels = 2;
     double seconds = 2.0;
+    // Peak amplitude in dBFS for sine/step/sweep; RMS level in dBFS for pink
+    // noise, so a "steady -18 dBFS pink" render does not drift with duration.
     double levelDbfs = -18.0;
     double frequencyHz = 1000.0;
     double sweepStartHz = 20.0;

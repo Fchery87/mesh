@@ -10,7 +10,6 @@ namespace {
 constexpr std::uint16_t kFormatPcm = 1;
 constexpr std::uint16_t kFormatFloat = 3;
 constexpr std::uint16_t kFormatExtensible = 0xFFFE;
-constexpr std::uint32_t kMaxDataBytes = 512u * 1024u * 1024u;
 
 std::uint16_t readU16(const unsigned char* bytes) {
     return static_cast<std::uint16_t>(bytes[0] | (bytes[1] << 8));
@@ -61,8 +60,11 @@ bool readWav(const std::string& path, AudioBuffer& out, std::string& error) {
     }
 
     const std::streamsize fileSize = file.tellg();
-    if (fileSize < 44) {
+    if (fileSize < 12) {
         return fail(error, "'" + path + "' is too small to be a WAV file");
+    }
+    if (static_cast<unsigned long long>(fileSize) > kMaxAudioBytes) {
+        return fail(error, "'" + path + "' exceeds the 512 MiB safety limit");
     }
     file.seekg(0, std::ios::beg);
 
@@ -129,7 +131,7 @@ bool readWav(const std::string& path, AudioBuffer& out, std::string& error) {
     if (sampleRate == 0) {
         return fail(error, "'" + path + "' declares a zero sample rate");
     }
-    if (dataBytes > kMaxDataBytes) {
+    if (dataBytes > kMaxAudioBytes) {
         return fail(error, "'" + path + "' is larger than the 512 MiB safety limit");
     }
 
@@ -147,6 +149,9 @@ bool readWav(const std::string& path, AudioBuffer& out, std::string& error) {
     }
 
     const std::size_t frameBytes = static_cast<std::size_t>(bytesPerSample) * channels;
+    if ((dataBytes % frameBytes) != 0u) {
+        return fail(error, "'" + path + "' has a data chunk that is not a whole number of frames");
+    }
     const std::uint32_t frames = dataBytes / static_cast<std::uint32_t>(frameBytes);
     if (frames == 0) {
         return fail(error, "'" + path + "' contains no audio frames");
@@ -188,7 +193,7 @@ bool writeWav(const std::string& path, const AudioBuffer& in, std::string& error
 
     const std::size_t frames = static_cast<std::size_t>(in.frames());
     const std::size_t dataBytes = frames * static_cast<std::size_t>(in.channels) * sizeof(float);
-    if (dataBytes > kMaxDataBytes) {
+    if (dataBytes > kMaxAudioBytes) {
         return fail(error, "cannot write WAV: audio exceeds the 512 MiB safety limit");
     }
 

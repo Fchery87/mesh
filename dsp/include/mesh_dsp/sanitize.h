@@ -1,33 +1,57 @@
 #pragma once
 
 #include <cmath>
-#include <limits>
+#include <cstdint>
+#include <cstring>
 
 namespace mesh_dsp {
 
-// Smallest positive normal float (1.17549435e-38). Anything strictly smaller in
-// magnitude is subnormal and is flushed to zero before it can poison a filter.
-inline constexpr float kSmallestNormal = std::numeric_limits<float>::min();
+// Smallest positive normal float (bit pattern 0x00800000).
+inline constexpr float kSmallestNormal = 1.1754943508222875e-38f;
 
-// Replaces NaN and +/-Inf with 0 and flushes subnormals to +0, leaving every
-// finite normal-range value (including signed zero) bit-exact. Silent input of
-// -0.0 stays -0.0 so passthrough parity holds sample for sample.
+namespace detail {
+
+// Bit-level classification. Float comparisons are unusable here: with DAZ
+// enabled the FPU treats a subnormal as equal to zero, so `x == 0.0f` and
+// `fabs(x) < kSmallestNormal` both lie about a subnormal input.
+struct FloatBits {
+    std::uint32_t magnitude = 0;
+    bool negative = false;
+};
+
+[[nodiscard]] inline FloatBits inspect(float value) noexcept {
+    std::uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    return FloatBits{bits & 0x7FFFFFFFu, (bits & 0x80000000u) != 0u};
+}
+
+inline constexpr std::uint32_t kSmallestNormalBits = 0x00800000u;
+inline constexpr std::uint32_t kInfinityBits = 0x7F800000u;
+
+} // namespace detail
+
+// Replaces NaN and +/-Inf with 0 and flushes subnormals to signed zero,
+// leaving every finite normal-range value bit-exact. Works identically whether
+// or not FTZ/DAZ is enabled on the calling thread.
 [[nodiscard]] inline float sanitizeSample(float value) noexcept {
-    if (value == 0.0f) {
-        return value; // preserves the sign of zero
+    const detail::FloatBits bits = detail::inspect(value);
+    if (bits.magnitude > detail::kInfinityBits) {
+        return 0.0f; // NaN
     }
-    if (!std::isfinite(value)) {
-        return 0.0f;
+    if (bits.magnitude == detail::kInfinityBits) {
+        return 0.0f; // +/-Inf
     }
-    if (std::fabs(value) < kSmallestNormal) {
-        return 0.0f;
+    if (bits.magnitude < detail::kSmallestNormalBits) {
+        return bits.negative ? -0.0f : 0.0f; // signed zero or subnormal
     }
     return value;
 }
 
 // True when the sample is finite and normal (not subnormal).
 [[nodiscard]] inline bool isSanitary(float value) noexcept {
-    return std::isfinite(value) && (value == 0.0f || std::fabs(value) >= kSmallestNormal);
+    const detail::FloatBits bits = detail::inspect(value);
+    return (bits.magnitude == 0u) || ((bits.magnitude >= detail::kSmallestNormalBits) &&
+                                      (bits.magnitude < detail::kInfinityBits));
 }
 
 // Sanitizes a contiguous buffer in place.

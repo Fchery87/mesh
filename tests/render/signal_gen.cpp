@@ -48,14 +48,6 @@ private:
     double b2_ = 0.0;
 };
 
-double peakOf(const std::vector<double>& channel) {
-    double peak = 0.0;
-    for (const double value : channel) {
-        peak = std::fmax(peak, std::fabs(value));
-    }
-    return peak;
-}
-
 } // namespace
 
 bool parseSignalKind(const std::string& text, SignalKind& out) {
@@ -172,9 +164,15 @@ AudioBuffer generate(const SignalSpec& spec) {
             for (int i = 0; i < frames; ++i) {
                 samples[static_cast<std::size_t>(i)] = pink.process(rng.nextUnit());
             }
-            const double peak = peakOf(samples);
-            if (peak > 0.0) {
-                const double scale = amplitude / peak;
+            // Normalize to RMS, not peak: --db is an RMS level for pink so the
+            // level stays put as duration changes.
+            double sumOfSquares = 0.0;
+            for (const double value : samples) {
+                sumOfSquares += value * value;
+            }
+            const double measuredRms = std::sqrt(sumOfSquares / static_cast<double>(frames));
+            if (measuredRms > 0.0) {
+                const double scale = amplitude / measuredRms;
                 for (double& value : samples) {
                     value *= scale;
                 }

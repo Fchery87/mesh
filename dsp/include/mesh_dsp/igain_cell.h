@@ -2,9 +2,10 @@
 
 namespace mesh_dsp {
 
-// One oversampled stereo-pair block handed to a gain cell.
+// One stereo-pair block handed to a gain cell.
 //
-// Audio is processed in place. `sidechain` carries the already-conditioned
+// Audio is processed in place and is planar: `audio[ch]` points at
+// `numSamples` contiguous floats for that channel. `sidechain` carries the already-conditioned
 // detector signal (sidechain HPF/tilt applied, tap selected); in Internal mode
 // it points at the same buffers as `audio`. `gainReductionDb` is written by the
 // cell and reports per-channel reduction in dB (0 = no reduction, positive
@@ -22,15 +23,19 @@ struct GainCellBlock {
 // Swappable gain-cell seam (ADR 0003). v1 implements VarMuCell; a future v2
 // Opto (T4) cell slots in behind the same interface.
 //
-// The cell runs entirely at the oversampled rate so the 0.2 ms attack stays
-// stable inside the feedback loop. Implementations must not allocate, lock or
-// perform I/O inside process().
+// The cell is designed to run entirely at the oversampled rate so a 0.2 ms
+// attack stays stable inside the feedback loop. Until ticket 03 inserts the
+// oversampler into MeshEngine, it is called at the base rate: `prepare` always
+// receives the rate the cell will actually be called at.
+//
+// Implementations must not allocate, lock or perform I/O inside process().
 class IGainCell {
 public:
     virtual ~IGainCell() = default;
 
-    // Called off the audio thread. `oversampledRate` is base rate times factor.
-    virtual void prepare(double oversampledRate, int maxBlockSize) = 0;
+    // Called off the audio thread. `runRate` is the sample rate the cell's
+    // process() will see, and `maxBlockSize` the largest frame count per call.
+    virtual void prepare(double runRate, int maxBlockSize) = 0;
 
     // Returns every state variable and timing capacitor to rest.
     virtual void reset() noexcept = 0;

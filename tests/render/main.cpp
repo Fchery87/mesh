@@ -7,8 +7,10 @@
 #include <string>
 #include <vector>
 
+#include "audio_buffer.h"
 #include "mesh_dsp/mesh_engine.h"
 #include "mesh_dsp/params.h"
+#include "pipeline.h"
 #include "signal_gen.h"
 #include "wav_io.h"
 
@@ -28,6 +30,7 @@ struct Options {
     std::string outputPath;
     std::string inputPath;
     bool signalSpecified = false;
+    bool engineParametersSpecified = false;
     bool help = false;
 };
 
@@ -39,29 +42,41 @@ void printUsage() {
               << "  mesh_render --in <input.wav> --out <file.wav> [options]\n"
               << "\n"
               << "Signals: sine | step | sweep | pink | silence\n"
+              << "  --db is a peak level for sine/step/sweep and an RMS level for pink.\n"
               << "\n"
               << "Signal options:\n"
               << "  --rate <hz>          Sample rate (8000..384000, default 48000)\n"
               << "  --seconds <s>        Duration in seconds (default 2)\n"
               << "  --channels <1|2>     Channel count (default 2)\n"
-              << "  --db <dbfs>          Sine/step/sweep/pink level (default -18)\n"
+              << "  --db <dbfs>          Level (peak, or RMS for pink; default -18)\n"
               << "  --freq <hz>          Sine/step frequency (default 1000)\n"
               << "  --sweep-start <hz>   Sweep start frequency (default 20)\n"
               << "  --sweep-end <hz>     Sweep end frequency (default 20000)\n"
               << "  --burst-ms <ms>      Step burst length (0 = middle half, default)\n"
-              << "  --seed <n>           Pink noise seed (default 1)\n"
+              << "  --noise-seed <n>     Pink noise seed (default 1)\n"
               << "\n"
-              << "Engine options (honored from ticket 02/03 onward; accepted now):\n"
+              << "Engine options (accepted now; the passthrough engine warns that it\n"
+              << "does not apply them yet - tickets 02 to 04):\n"
               << "  --input-db <db>      Input trim, -20..+20\n"
               << "  --threshold <0..10>  Detector threshold\n"
               << "  --bias <0..10>       Tube bias\n"
               << "  --output-db <db>     Output trim, -18..+18\n"
+              << "  --time <1..10>       Time constant: 1-6 = RC, 7-10 = VAR1-VAR4\n"
+              << "  --attack <0..1>      VAR attack knob\n"
+              << "  --release <0..1>     VAR release knob\n"
               << "  --mix <0..1>         Dry/wet blend\n"
               << "  --thd <0..2>         THD/Color, 1 = 100%\n"
               << "  --link <0..1>        Detector Link\n"
               << "  --calibration <dbfs> Calibration reference, -24..-10\n"
-              << "  --delta              Enable Delta monitoring\n"
-              << "  --bypass             Enable True Bypass\n"
+              << "  --topology <lr|ms>   Stereo topology\n"
+              << "  --oversampling <1|2|4|8>\n"
+              << "  --phase <min|linear>\n"
+              << "  --source <internal|external>\n"
+              << "  --listen             Sidechain listen\n"
+              << "  --auto-gain          Auto Gain\n"
+              << "  --unit-seed <0..9999> Unit Seed\n"
+              << "  --delta              Delta monitoring\n"
+              << "  --bypass             True Bypass\n"
               << "\n"
               << "Exit codes: 0 ok, 2 usage error, 3 I/O error\n";
 }
@@ -112,6 +127,74 @@ bool inRange(double value, double low, double high) {
     return (value >= low) && (value <= high);
 }
 
+bool parseTimeConstant(const std::string& text, mesh_dsp::TimeConstant& out) {
+    int value = 0;
+    if (!parseInt(text, value) || value < 1 || value > 10) {
+        return false;
+    }
+    out = static_cast<mesh_dsp::TimeConstant>(value);
+    return true;
+}
+
+bool parseOversampling(const std::string& text, mesh_dsp::OversamplingFactor& out) {
+    int value = 0;
+    if (!parseInt(text, value)) {
+        return false;
+    }
+    switch (value) {
+    case 1:
+        out = mesh_dsp::OversamplingFactor::Off;
+        return true;
+    case 2:
+        out = mesh_dsp::OversamplingFactor::X2;
+        return true;
+    case 4:
+        out = mesh_dsp::OversamplingFactor::X4;
+        return true;
+    case 8:
+        out = mesh_dsp::OversamplingFactor::X8;
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool parsePhaseMode(const std::string& text, mesh_dsp::PhaseMode& out) {
+    if (text == "min") {
+        out = mesh_dsp::PhaseMode::MinimumPhase;
+        return true;
+    }
+    if (text == "linear") {
+        out = mesh_dsp::PhaseMode::LinearPhase;
+        return true;
+    }
+    return false;
+}
+
+bool parseTopology(const std::string& text, mesh_dsp::StereoTopology& out) {
+    if (text == "lr") {
+        out = mesh_dsp::StereoTopology::LeftRight;
+        return true;
+    }
+    if (text == "ms") {
+        out = mesh_dsp::StereoTopology::MidSide;
+        return true;
+    }
+    return false;
+}
+
+bool parseSource(const std::string& text, mesh_dsp::SidechainSource& out) {
+    if (text == "internal") {
+        out = mesh_dsp::SidechainSource::Internal;
+        return true;
+    }
+    if (text == "external") {
+        out = mesh_dsp::SidechainSource::External;
+        return true;
+    }
+    return false;
+}
+
 // Returns false with a message on the first bad argument.
 bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
     for (int i = 1; i < argc; ++i) {
@@ -159,7 +242,7 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
             return true;
         };
 
-        if (arg == "--help" || arg == "-h") {
+        if ((arg == "--help") || (arg == "-h")) {
             options.help = true;
         } else if (arg == "--out") {
             if (!takeValue("--out", options.outputPath)) {
@@ -211,13 +294,13 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
             if (!takeDouble("--burst-ms", options.spec.burstMs)) {
                 return false;
             }
-        } else if (arg == "--seed") {
+        } else if (arg == "--noise-seed") {
             std::string text;
-            if (!takeValue("--seed", text)) {
+            if (!takeValue("--noise-seed", text)) {
                 return false;
             }
             if (!parseUint32(text, options.spec.seed)) {
-                error = "invalid --seed value: '" + text + "'";
+                error = "invalid --noise-seed value: '" + text + "'";
                 return false;
             }
         } else if (arg == "--input-db") {
@@ -225,41 +308,131 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
                 return false;
             }
             options.engineParams.channel[1].inputDb = options.engineParams.channel[0].inputDb;
+            options.engineParametersSpecified = true;
         } else if (arg == "--threshold") {
             if (!takeFloat("--threshold", options.engineParams.channel[0].threshold)) {
                 return false;
             }
             options.engineParams.channel[1].threshold = options.engineParams.channel[0].threshold;
+            options.engineParametersSpecified = true;
         } else if (arg == "--bias") {
             if (!takeFloat("--bias", options.engineParams.channel[0].bias)) {
                 return false;
             }
             options.engineParams.channel[1].bias = options.engineParams.channel[0].bias;
+            options.engineParametersSpecified = true;
         } else if (arg == "--output-db") {
             if (!takeFloat("--output-db", options.engineParams.channel[0].outputDb)) {
                 return false;
             }
             options.engineParams.channel[1].outputDb = options.engineParams.channel[0].outputDb;
+            options.engineParametersSpecified = true;
+        } else if (arg == "--attack") {
+            if (!takeFloat("--attack", options.engineParams.channel[0].attack)) {
+                return false;
+            }
+            options.engineParametersSpecified = true;
+        } else if (arg == "--release") {
+            if (!takeFloat("--release", options.engineParams.channel[0].release)) {
+                return false;
+            }
+            options.engineParametersSpecified = true;
+        } else if (arg == "--time") {
+            std::string text;
+            if (!takeValue("--time", text)) {
+                return false;
+            }
+            if (!parseTimeConstant(text, options.engineParams.channel[0].timeConstant)) {
+                error = "--time must be 1..10 (1-6 RC, 7-10 VAR1-VAR4)";
+                return false;
+            }
+            options.engineParams.channel[1].timeConstant =
+                options.engineParams.channel[0].timeConstant;
+            options.engineParametersSpecified = true;
         } else if (arg == "--mix") {
             if (!takeFloat("--mix", options.engineParams.global.mix)) {
                 return false;
             }
+            options.engineParametersSpecified = true;
         } else if (arg == "--thd") {
             if (!takeFloat("--thd", options.engineParams.global.thdColor)) {
                 return false;
             }
+            options.engineParametersSpecified = true;
         } else if (arg == "--link") {
             if (!takeFloat("--link", options.engineParams.global.detectorLink)) {
                 return false;
             }
+            options.engineParametersSpecified = true;
         } else if (arg == "--calibration") {
             if (!takeFloat("--calibration", options.engineParams.global.calibrationDbfs)) {
                 return false;
             }
+            options.engineParametersSpecified = true;
+        } else if (arg == "--topology") {
+            std::string text;
+            if (!takeValue("--topology", text)) {
+                return false;
+            }
+            if (!parseTopology(text, options.engineParams.global.topology)) {
+                error = "--topology must be lr or ms";
+                return false;
+            }
+            options.engineParametersSpecified = true;
+        } else if (arg == "--oversampling") {
+            std::string text;
+            if (!takeValue("--oversampling", text)) {
+                return false;
+            }
+            if (!parseOversampling(text, options.engineParams.config.liveOversampling)) {
+                error = "--oversampling must be 1, 2, 4, or 8";
+                return false;
+            }
+            options.engineParametersSpecified = true;
+        } else if (arg == "--phase") {
+            std::string text;
+            if (!takeValue("--phase", text)) {
+                return false;
+            }
+            if (!parsePhaseMode(text, options.engineParams.config.phaseMode)) {
+                error = "--phase must be min or linear";
+                return false;
+            }
+            options.engineParametersSpecified = true;
+        } else if (arg == "--source") {
+            std::string text;
+            if (!takeValue("--source", text)) {
+                return false;
+            }
+            if (!parseSource(text, options.engineParams.global.source)) {
+                error = "--source must be internal or external";
+                return false;
+            }
+            options.engineParametersSpecified = true;
+        } else if (arg == "--listen") {
+            options.engineParams.global.sidechainListen = true;
+            options.engineParametersSpecified = true;
+        } else if (arg == "--auto-gain") {
+            options.engineParams.global.autoGain = true;
+            options.engineParametersSpecified = true;
+        } else if (arg == "--unit-seed") {
+            std::string text;
+            if (!takeValue("--unit-seed", text)) {
+                return false;
+            }
+            int value = 0;
+            if (!parseInt(text, value) || value < 0 || value > 9999) {
+                error = "--unit-seed must be between 0 and 9999";
+                return false;
+            }
+            options.engineParams.config.unitSeed = value;
+            options.engineParametersSpecified = true;
         } else if (arg == "--delta") {
             options.engineParams.global.delta = true;
+            options.engineParametersSpecified = true;
         } else if (arg == "--bypass") {
             options.engineParams.global.trueBypass = true;
+            options.engineParametersSpecified = true;
         } else {
             error = "unknown argument '" + arg + "'";
             return false;
@@ -295,8 +468,9 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
         error = "--db must be between -120 and 0 dBFS";
         return false;
     }
+
     // Only validate the parameters the selected signal actually uses, and allow
-    // up to 47.5% of the rate, which is where the generator clamps (95% of Nyquist).
+    // up to 47.5% of the rate, which is where the generator clamps.
     const double nyquistLimit = 0.475 * static_cast<double>(options.spec.sampleRate);
     const bool pitched = (options.spec.kind == mesh_render::SignalKind::Sine) ||
                          (options.spec.kind == mesh_render::SignalKind::Step);
@@ -314,6 +488,19 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
     if (!inRange(options.spec.burstMs, 0.0, 600000.0)) {
         error = "--burst-ms must be zero or positive";
         return false;
+    }
+    if ((options.spec.burstMs > 0.0) && (options.spec.burstMs > options.spec.seconds * 1000.0)) {
+        error = "--burst-ms cannot exceed --seconds";
+        return false;
+    }
+    if (options.inputPath.empty()) {
+        const double estimatedBytes = options.spec.seconds *
+                                      static_cast<double>(options.spec.sampleRate) *
+                                      static_cast<double>(options.spec.channels) * sizeof(float);
+        if (estimatedBytes > static_cast<double>(mesh_render::kMaxAudioBytes)) {
+            error = "requested render exceeds the 512 MiB safety limit";
+            return false;
+        }
     }
 
     const auto& global = options.engineParams.global;
@@ -334,6 +521,11 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
     if (!inRange(options.engineParams.channel[0].outputDb, mesh_dsp::kOutputMinDb,
                  mesh_dsp::kOutputMaxDb)) {
         error = "--output-db must be between -18 and +18";
+        return false;
+    }
+    if (!inRange(options.engineParams.channel[0].attack, 0.0, 1.0) ||
+        !inRange(options.engineParams.channel[0].release, 0.0, 1.0)) {
+        error = "--attack and --release must be between 0 and 1";
         return false;
     }
     if (!inRange(global.mix, 0.0, 1.0)) {
@@ -383,7 +575,7 @@ int runRender(const Options& options, std::string& error) {
         }
     }
 
-    if (audio.channels < 1 || audio.channels > 2) {
+    if ((audio.channels < 1) || (audio.channels > 2)) {
         error = "input must be mono or stereo";
         return kIoError;
     }
@@ -392,25 +584,17 @@ int runRender(const Options& options, std::string& error) {
     engine.prepare(static_cast<double>(audio.sampleRate), kBlockSize);
     engine.setParams(options.engineParams);
 
-    const int frames = audio.frames();
-    std::vector<float*> channels(static_cast<std::size_t>(audio.channels), nullptr);
-    for (int offset = 0; offset < frames; offset += kBlockSize) {
-        const int blockFrames = std::min(kBlockSize, frames - offset);
-        for (int channel = 0; channel < audio.channels; ++channel) {
-            channels[static_cast<std::size_t>(channel)] =
-                audio.channelData(channel) + static_cast<std::size_t>(offset);
-        }
-        engine.process(channels.data(), audio.channels, blockFrames);
-    }
+    mesh_render::processInterleaved(audio, engine, kBlockSize);
 
     if (!mesh_render::writeWav(options.outputPath, audio, error)) {
         return kIoError;
     }
 
     const double peak = peakDbfs(audio);
-    std::cout << "wrote " << frames << " frames @ " << audio.sampleRate << " Hz, " << audio.channels
-              << " ch, peak " << (std::isfinite(peak) ? std::to_string(peak) : std::string("-inf"))
-              << " dBFS -> " << options.outputPath << "\n";
+    std::cout << "wrote " << audio.frames() << " frames @ " << audio.sampleRate << " Hz, "
+              << audio.channels << " ch, peak "
+              << (std::isfinite(peak) ? std::to_string(peak) : std::string("-inf")) << " dBFS -> "
+              << options.outputPath << "\n";
     return kOk;
 }
 
@@ -420,20 +604,35 @@ int main(int argc, char** argv) {
     Options options;
     std::string error;
 
-    if (!parseArgs(argc, argv, options, error)) {
-        std::cerr << "error: " << error << "\n\n";
-        printUsage();
-        return kUsageError;
-    }
+    try {
+        if (!parseArgs(argc, argv, options, error)) {
+            std::cerr << "error: " << error << "\n\n";
+            printUsage();
+            return kUsageError;
+        }
 
-    if (options.help) {
-        printUsage();
-        return kOk;
-    }
+        if (options.help) {
+            printUsage();
+            return kOk;
+        }
 
-    const int result = runRender(options, error);
-    if (result != kOk) {
-        std::cerr << "error: " << error << "\n";
+        if (options.engineParametersSpecified) {
+            // Honesty over silence: these flags reach the parameter struct but
+            // the passthrough scaffold does not apply them yet.
+            std::cerr << "warning: engine parameters are accepted but not applied by the "
+                         "passthrough engine (tickets 02-04)\n";
+        }
+
+        const int result = runRender(options, error);
+        if (result != kOk) {
+            std::cerr << "error: " << error << "\n";
+        }
+        return result;
+    } catch (const std::exception& exception) {
+        std::cerr << "error: " << exception.what() << "\n";
+        return kIoError;
+    } catch (...) {
+        std::cerr << "error: unexpected failure while rendering\n";
+        return kIoError;
     }
-    return result;
 }

@@ -5,6 +5,7 @@
 
 #include <doctest/doctest.h>
 
+#include "mesh_dsp/ftz.h"
 #include "mesh_dsp/mesh_engine.h"
 
 namespace {
@@ -34,9 +35,9 @@ private:
 // Test-only gain cell proving the IGainCell seam is usable end to end.
 class FixedGainCell final : public mesh_dsp::IGainCell {
 public:
-    void prepare(double oversampledRate, int maxBlockSize) override {
+    void prepare(double runRate, int maxBlockSize) override {
         ++prepareCalls;
-        preparedRate = oversampledRate;
+        preparedRate = runRate;
         preparedBlockSize = maxBlockSize;
     }
 
@@ -46,6 +47,8 @@ public:
         ++processCalls;
         lastFrames = block.numSamples;
         lastLink = block.detectorLink;
+        sawFlushToZero = mesh_dsp::flushToZeroEnabled();
+        samplesProcessed += block.numSamples;
         for (int channel = 0; channel < 2; ++channel) {
             float* samples = block.audio[channel];
             if (samples == nullptr) {
@@ -61,10 +64,12 @@ public:
     int prepareCalls = 0;
     int resetCalls = 0;
     int processCalls = 0;
+    int samplesProcessed = 0;
     int lastFrames = 0;
     int preparedBlockSize = 0;
     double preparedRate = 0.0;
     float lastLink = 0.0f;
+    bool sawFlushToZero = false;
 };
 
 } // namespace
@@ -141,6 +146,8 @@ TEST_CASE("MeshEngine invokes an installed gain cell through the seam") {
     engine.setGainCell(&cell);
     CHECK(cell.prepareCalls == 1);
     CHECK(cell.resetCalls == 1);
+    // The cell is prepared with the rate it is actually called at: today the
+    // base rate, because the oversampler lands in ticket 03.
     CHECK(cell.preparedRate == doctest::Approx(96000.0));
     CHECK(cell.preparedBlockSize == 128);
 
@@ -151,6 +158,7 @@ TEST_CASE("MeshEngine invokes an installed gain cell through the seam") {
 
     CHECK(cell.processCalls == 1);
     CHECK(cell.lastFrames == 128);
+    CHECK(cell.sawFlushToZero);
     CHECK(left[0] == doctest::Approx(0.5f));
     CHECK(right[0] == doctest::Approx(0.125f));
 
@@ -204,4 +212,45 @@ TEST_CASE("MeshEngine sanitizes hostile input and always emits finite samples") 
         REQUIRE(right[static_cast<std::size_t>(i)] == expected[i]);
         REQUIRE(std::isfinite(left[static_cast<std::size_t>(i)]));
     }
+}
+
+TEST_CASE("MeshEngine never hands the cell more frames than it was prepared for") {
+    mesh_dsp::MeshEngine engine;
+    engine.prepare(48000.0, 64);
+
+    FixedGainCell cell;
+    engine.setGainCell(&cell);
+
+    constexpr int kFrames = 200;
+    std::vector<float> left(kFrames, 1.0f);
+    float* channels[1] = {left.data()};
+    engine.process(channels, 1, kFrames);
+
+    CHECK(cell.samplesProcessed == kFrames);
+    CHECK(cell.lastFrames <= 64);
+    CHECK(cell.processCalls >= 4);
+    for (int i = 0; i < kFrames; ++i) {
+        REQUIRE(left[static_cast<std::size_t>(i)] == doctest::Approx(0.5f));
+    }
+}
+
+TEST_CASE("MeshEngine restores the caller's FPU state after processing") {
+    mesh_dsp::MeshEngine engine;
+    engine.prepare(48000.0, 32);
+
+    const bool before = mesh_dsp::flushToZeroEnabled();
+    std::vector<float> left(32, 0.5f);
+    float* channels[1] = {left.data()};
+    engine.process(channels, 1, 32);
+    REQUIRE(mesh_dsp::flushToZeroEnabled() == before);
+}
+
+TEST_CASE("MeshEngine ignores a null first channel") {
+    mesh_dsp::MeshEngine engine;
+    engine.prepare(48000.0, 32);
+
+    std::vector<float> right(32, 0.75f);
+    float* channels[2] = {nullptr, right.data()};
+    engine.process(channels, 2, 32);
+    REQUIRE(right[0] == 0.75f);
 }

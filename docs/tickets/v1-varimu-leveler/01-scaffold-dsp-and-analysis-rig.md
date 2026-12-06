@@ -22,12 +22,14 @@ Establish the build, test, and measurement foundation so every subsequent DSP an
 
 ## Evidence (2026-12-05)
 
-- Debug and Release: `scripts\cmake-vs.cmd --workflow --preset <debug|release>` -> configure + build with `/W4 /WX /permissive- /fp:precise`, 8/8 CTest tests pass in both.
-- `mesh_dsp_tests`: 13 cases / 1179 assertions cover bit-exact stereo and mono passthrough, null/zero-size safety, the installed-gain-cell seam (including mono dual-mono and detector-link forwarding), FTZ+DAZ enable/restore, subnormal-result flushing, and NaN/Inf/subnormal sanitation.
-- `mesh_dsp_no_juce` CTest fails the suite if any `dsp/` source mentions JUCE.
-- `mesh_render`: sine, step, sweep, pink, silence, and `--in <wav>` renders verified; corrupt WAV -> exit 3, missing WAV -> exit 3, out-of-range `--rate` -> exit 2, unknown signal -> exit 2.
-- `analyze.py`: writes `report.md`, `report.json`, and 7 PNGs; missing renderer -> exit 1. Three metrics are marked `baseline` because the engine is still a passthrough (no gain reduction to measure yet).
+- Debug and Release: `scripts\cmake-vs.cmd --workflow --preset <debug|release>` -> configure + build with `/W4 /WX /permissive- /fp:precise`, 12/12 CTest tests pass in both.
+- `mesh_dsp_tests`: 25 cases / 3546 assertions cover bit-exact stereo and mono passthrough, null/zero-size safety, the installed-gain-cell seam (mono dual-mono, detector-link forwarding, FTZ active inside `process`, oversized blocks chunked), FPU state restore, FTZ+DAZ enable/restore, subnormal-result flushing, DAZ-proof NaN/Inf/subnormal sanitation, the interleaved-to-planar pipeline, and the WAV parser/writer (PCM16/24/float32/extensible round-trips, truncation, bad channels/rate/bit depth, non-frame-aligned data).
+- `mesh_dsp_no_juce` CTest fails the suite if any `dsp/` source includes a JUCE header or uses `juce::`.
+- `mesh_analysis_unit`: 8 Python tests cover dB helpers, envelope level, sub-millisecond attack resolution (0.2 ms measured within 0.05 ms), 63.2% release recovery, plus the guards that abort on a silent or non-finite render.
+- `mesh_render`: sine, step, sweep, pink, silence, and `--in <wav>` renders verified; exit codes asserted by CTest (2 for usage, 3 for I/O), including corrupt input and an oversized-render guard. Engine flags print a warning because the passthrough engine does not apply them yet.
+- `analyze.py`: writes `report.md`, `report.json`, and 7 PNGs. It probes the renderer for each capability and reports 6 metrics as `baseline` because gain reduction, mix, delta and oversampling do not exist yet; only measurable metrics (`ok` with a spec threshold) are asserted. A silent renderer, a non-finite render, or an unwritable `--outdir` aborts with exit 1.
 - Dependencies vetted: numpy 2.4.6, scipy 1.17.1, matplotlib 3.11.2, soundfile 0.14.0 (all permissive, upstream repos); doctest v2.5.3 vendored (MIT, SHA256 pinned in `third_party/doctest/VENDORED.md`).
+- Independent review (of `2930e4f`) findings were resolved: interleaved/planar render corruption, metrics reporting `ok` without a measurable subsystem, 2 ms envelope resolution versus 0.1 ms attack targets, no FTZ at entry, ambiguous prepare-rate contract, silent no-op flags, crash-unsafe oversized I/O, `WILL_FAIL`-only CLI tests, and a JUCE guard that missed real includes.
 
 
 ## Notes

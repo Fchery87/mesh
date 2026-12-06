@@ -1,31 +1,10 @@
 #pragma once
 
-#include <cstdint>
 #include <string>
-#include <vector>
+
+#include "audio_buffer.h"
 
 namespace mesh_render {
-
-// Interleaved audio, matching the WAV on-disk layout.
-struct AudioBuffer {
-    int sampleRate = 48000;
-    int channels = 0;
-    std::vector<float> interleaved;
-
-    [[nodiscard]] int frames() const {
-        return (channels > 0)
-                   ? static_cast<int>(interleaved.size() / static_cast<std::size_t>(channels))
-                   : 0;
-    }
-
-    [[nodiscard]] float* channelData(int channel) {
-        return interleaved.data() + static_cast<std::size_t>(channel);
-    }
-
-    [[nodiscard]] const float* channelData(int channel) const {
-        return interleaved.data() + static_cast<std::size_t>(channel);
-    }
-};
 
 // Reads a RIFF/WAVE file containing PCM 16-bit, PCM 24-bit, or IEEE float32.
 // Returns false and fills `error` when the file is missing, truncated,

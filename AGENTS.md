@@ -45,8 +45,9 @@ Note: `cmake`, `ninja`, `cl`, and `clang-format` live inside Visual Studio 2022 
 | Build (debug) | `scripts\cmake-vs.cmd --build --preset debug` (verified) |
 | Build (release) | `scripts\cmake-vs.cmd --build --preset release` (verified) |
 | Configure + build + test | `scripts\cmake-vs.cmd --workflow --preset release` (verified; also `debug`) |
-| Test (all) | `scripts\ctest-vs.cmd --preset debug` (verified; 8/8 pass in debug and release) |
+| Test (all) | `scripts\ctest-vs.cmd --preset debug` (verified; 12/12 pass in debug and release, including the Python analysis tests) |
 | Test (one) | `scripts\ctest-vs.cmd --preset release -R mesh_dsp_tests` (verified) |
+| Python tests | `uv run --project tools/analysis --locked --group dev pytest -q tools/analysis/tests` (verified; 8 passed) |
 | Analysis suite | `uv run --project tools/analysis --locked python tools/analysis/analyze.py --outdir build/analysis` (verified; writes `report.md`, `report.json`, 7 PNGs) |
 | Run the render CLI | `build\release\tests\mesh_render.exe --signal sine --out build\sine.wav` (verified) |
 | Format | `& 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\Llvm\x64\bin\clang-format.exe' -i dsp/include/mesh_dsp/*.h dsp/src/*.cpp tests/dsp/*.cpp tests/render/*.h tests/render/*.cpp` (verified) |
@@ -56,6 +57,7 @@ Note: `cmake`, `ninja`, `cl`, and `clang-format` live inside Visual Studio 2022 
 
 - Keep `dsp/` completely independent of JUCE headers so the DSP core builds cleanly as a standalone library and stays portable across frameworks and OSes.
 - Never allocate memory, acquire locks, perform file I/O, or call OS APIs on the audio thread (`processBlock` or `mesh_dsp` render calls).
+- `mesh_dsp::process` takes one contiguous pointer per channel (planar). WAV data is interleaved, so always go through `mesh_render::processInterleaved`; never hand an interleaved buffer to the planar API.
 - Flush denormals (FTZ/DAZ) at audio-callback entry and test all DSP paths against NaN, Inf, and denormal inputs.
 - Run the entire variable-mu feedback core (gain cell, sidechain tap, rectifier, RC timing network) at the oversampled rate so 0.2 ms attacks stay stable and free of AM sideband aliasing.
 - Never sleep or bypass stateful DSP on silent input until all state variables (timing capacitors, output bias sag, transformer state, filter states) decay within epsilon of rest.
