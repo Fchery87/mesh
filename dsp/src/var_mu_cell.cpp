@@ -24,37 +24,80 @@ void VarMuCell::rebuild() noexcept {
     makeup_ = (idealSlope > 0.0f) ? (1.0f / (2.0f * idealSlope * kDriveVoltsPerUnit)) : 0.0f;
 }
 
-void VarMuCell::prepare(double /*runRate*/, int /*maxBlockSize*/) {
+void VarMuCell::updateDerived() noexcept {
+    driveScale_ = std::pow(10.0f, (params_.global.calibrationDbfs + 18.0f) / 20.0f);
+    thresholdDb_ = 6.0f - (3.0f * params_.channel[0].threshold);
+    for (int channel = 0; channel < 2; ++channel) {
+        biasGridVolts_[channel] = -params_.channel[channel].bias * kBiasVoltsPerStep;
+    }
+
+    timing_.prepare(sampleRate(),
+                    ballisticsFor(params_.channel[0].timeConstant, params_.channel[0].attack,
+                                  params_.channel[0].release));
+
+    for (int index = 0; index < kControlTableSize; ++index) {
+        controlTable_[index] =
+            controlVoltageForReductionDb(static_cast<float>(index) * kControlTableStepDb, 0);
+    }
+    updateReduction();
+}
+
+float VarMuCell::sampleRate() const noexcept {
+    return sampleRate_;
+}
+
+void VarMuCell::prepare(double runRate, int /*maxBlockSize*/) {
+    sampleRate_ = static_cast<float>((runRate > 0.0) ? runRate : 48000.0);
+    detectorCoefficient_ =
+        std::exp(-1.0f / (sampleRate_ * 0.0001f)); // 0.1 ms peak-follower release
     if (!built_) {
         rebuild();
     }
-    updateReduction();
+    updateDerived();
 }
 
 void VarMuCell::setParams(const EngineParams& params) noexcept {
     params_ = params;
 
-    // Parameters arrive from plugin state; reject non-finite values so a
-    // corrupt state blob cannot index the table out of bounds.
     for (ChannelParams& channel : params_.channel) {
         channel.bias = std::clamp(finiteOr(channel.bias, 5.0f), kBiasMin, kBiasMax);
         channel.threshold =
             std::clamp(finiteOr(channel.threshold, 0.0f), kThresholdMin, kThresholdMax);
         channel.inputDb = std::clamp(finiteOr(channel.inputDb, 0.0f), kInputMinDb, kInputMaxDb);
         channel.outputDb = std::clamp(finiteOr(channel.outputDb, 0.0f), kOutputMinDb, kOutputMaxDb);
+        channel.attack = std::clamp(finiteOr(channel.attack, 0.5f), 0.0f, 1.0f);
+        channel.release = std::clamp(finiteOr(channel.release, 0.5f), 0.0f, 1.0f);
     }
     params_.global.balance = std::clamp(finiteOr(params_.global.balance, 0.0f), -1.0f, 1.0f);
     params_.global.thdColor = std::clamp(finiteOr(params_.global.thdColor, 1.0f), 0.0f, 2.0f);
     params_.global.calibrationDbfs = std::clamp(finiteOr(params_.global.calibrationDbfs, -18.0f),
                                                 kCalibrationMinDbfs, kCalibrationMaxDbfs);
 
-    driveScale_ = std::pow(10.0f, (params_.global.calibrationDbfs + 18.0f) / 20.0f);
-    for (int channel = 0; channel < 2; ++channel) {
-        biasGridVolts_[channel] = -params_.channel[channel].bias * kBiasVoltsPerStep;
-    }
-
     if (!built_ || (params_.config.unitSeed != builtSeed_)) {
         rebuild();
+    }
+    updateDerived();
+}
+
+void VarMuCell::reset() noexcept {
+    detectorState_ = 0.0f;
+    timing_.reset();
+    controlVoltage_ = 0.0f;
+    updateReduction();
+}
+
+void VarMuCell::setControlVoltage(float volts) noexcept {
+    internalControl_ = false;
+    controlVoltage_ = std::clamp(finiteOr(volts, 0.0f), 0.0f, kMaxControlVolts);
+    updateReduction();
+}
+
+void VarMuCell::setInternalControl(bool enabled) noexcept {
+    internalControl_ = enabled;
+    if (enabled) {
+        controlVoltage_ = 0.0f;
+        detectorState_ = 0.0f;
+        timing_.reset();
     }
     updateReduction();
 }
@@ -67,16 +110,6 @@ void VarMuCell::updateReduction() noexcept {
                                     ? std::max(0.0f, 20.0f * std::log10(reference / current))
                                     : 60.0f;
     }
-}
-
-void VarMuCell::reset() noexcept {
-    controlVoltage_ = 0.0f;
-    updateReduction();
-}
-
-void VarMuCell::setControlVoltage(float volts) noexcept {
-    controlVoltage_ = std::clamp(finiteOr(volts, 0.0f), 0.0f, kMaxControlVolts);
-    updateReduction();
 }
 
 float VarMuCell::gainReductionDb(int channel) const noexcept {
@@ -107,6 +140,14 @@ float VarMuCell::controlVoltageForReductionDb(float reductionDb, int channel) co
     return 0.5f * (low + high);
 }
 
+float VarMuCell::controlForReduction(float reductionDb) const noexcept {
+    const float clamped = std::clamp(reductionDb, 0.0f, 32.0f);
+    const float position = clamped / kControlTableStepDb;
+    const int index = std::min(static_cast<int>(position), kControlTableSize - 2);
+    const float fraction = position - static_cast<float>(index);
+    return (controlTable_[index] * (1.0f - fraction)) + (controlTable_[index + 1] * fraction);
+}
+
 void VarMuCell::process(GainCellBlock& block) noexcept {
     if ((block.audio[0] == nullptr) || (block.numSamples <= 0)) {
         return;
@@ -115,30 +156,22 @@ void VarMuCell::process(GainCellBlock& block) noexcept {
     const float balanceVolts = params_.global.balance * kBalanceVolts;
     const float color = params_.global.thdColor;
 
-    for (int channel = 0; channel < 2; ++channel) {
-        float* samples = block.audio[channel];
-        if (samples == nullptr) {
-            block.gainReductionDb[channel] = 0.0f;
-            continue;
-        }
+    for (int i = 0; i < block.numSamples; ++i) {
+        float output[2] = {0.0f, 0.0f};
 
-        const float gridBase = biasGridVolts_[channel] - controlVoltage_;
-        const float positiveGrid = gridBase + balanceVolts;
-        const float slopePositive = curve_.slope(positiveGrid);
-        const float slopeBase = curve_.slope(gridBase);
-        const float linearGain = (slopePositive + slopeBase) * makeup_;
+        for (int channel = 0; channel < 2; ++channel) {
+            float* samples = block.audio[channel];
+            if (samples == nullptr) {
+                continue;
+            }
 
-        // Subtract the quiescent differential term: silence stays silent even
-        // with Balance engaged, and only the signal-dependent asymmetry (the
-        // even harmonics and, later, the thump) remains.
-        const float quiescent = curve_.current(positiveGrid) - curve_.current(gridBase);
+            const float gridBase = biasGridVolts_[channel] - controlVoltage_;
+            const float positiveGrid = gridBase + balanceVolts;
+            const float slopePositive = curve_.slope(positiveGrid);
+            const float slopeBase = curve_.slope(gridBase);
+            const float linearGain = (slopePositive + slopeBase) * makeup_;
+            const float quiescent = curve_.current(positiveGrid) - curve_.current(gridBase);
 
-        block.gainReductionDb[channel] = reductionDb_[channel];
-
-        for (int i = 0; i < block.numSamples; ++i) {
-            // Clamp the driven grid voltage to a finite range: a near-FLT_MAX
-            // sample scaled by the drive can overflow to Inf, and Inf*0 in the
-            // Color blend would turn into NaN.
             float x = samples[i] * driveScale_ * kDriveVoltsPerUnit;
             if (std::isnan(x)) {
                 x = 0.0f;
@@ -147,11 +180,8 @@ void VarMuCell::process(GainCellBlock& block) noexcept {
 
             float y = 0.0f;
             if (color <= 0.0f) {
-                // Local linear tangent: exact gain reduction, zero harmonics,
-                // and zero at silence by construction.
                 y = linearGain * x;
             } else if (color == 1.0f) {
-                // Exact nominal path, no blend arithmetic at all.
                 y = (curve_.current(positiveGrid + x) - curve_.current(gridBase - x) - quiescent) *
                     makeup_;
             } else {
@@ -165,9 +195,25 @@ void VarMuCell::process(GainCellBlock& block) noexcept {
                     y = (full / color) * makeup_;
                 }
             }
+
             samples[i] = y;
+            output[channel] = y;
+        }
+
+        if (internalControl_) {
+            // Feedback tap: the detector reads the cell output.
+            const float level = std::max(std::fabs(output[0]), std::fabs(output[1]));
+            detectorState_ = std::max(level, detectorState_ * detectorCoefficient_);
+            const float levelDb = 20.0f * std::log10(std::max(detectorState_, 1.0e-9f));
+            const float over = std::max(0.0f, levelDb - thresholdDb_);
+            const float target = controlForReduction(over);
+            controlVoltage_ = timing_.process(target);
         }
     }
+
+    updateReduction();
+    block.gainReductionDb[0] = reductionDb_[0];
+    block.gainReductionDb[1] = reductionDb_[1];
 }
 
 } // namespace mesh_dsp

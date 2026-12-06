@@ -3,26 +3,26 @@
 #include "mesh_dsp/igain_cell.h"
 #include "mesh_dsp/koren_curve.h"
 #include "mesh_dsp/params.h"
+#include "mesh_dsp/timing_network.h"
 
 namespace mesh_dsp {
 
-// Koren 6386 push-pull gain cell (ticket 02).
+// Koren 6386 push-pull gain cell with the ticket-03 feedback detector.
 //
-// The cell evaluates the differential plate-current response
+// Per sample the cell evaluates the differential plate-current response
 //     f(vg + x) - f(vg - x)
-// of a remote-cutoff triode, where vg is the per-channel operating point set by
-// Bias minus the control voltage. Ticket 03 drives the control voltage from the
-// rectified, timed sidechain; for now it is set explicitly.
+// where vg is the per-channel operating point set by Bias minus the control
+// voltage. In internal mode the control voltage is produced by a full-wave
+// rectifier on the OUTPUT (feedback tap), a fast peak follower, and the RC
+// timing network, so gain reduction is the closed-loop result.
+//
+// setControlVoltage() switches to external control for static characterisation
+// (ticket 02's seam); setInternalControl(true) returns to the loop.
 //
 // THD/Color blends between the local linear tangent (0%, no added distortion)
 // and the full curve (100%); above 100% the drive is scaled and renormalised.
 //
-// The quiescent term is subtracted from the output, so silence produces
-// silence even with Balance engaged. Balance still breaks the odd symmetry of
-// the signal path, which is what produces even harmonics and, once the timing
-// network exists, the attack thump described in the spec.
-//
-// setParams() is message-thread only: it may rebuild the curve table.
+// setParams() is message-thread only: it rebuilds the curve and control tables.
 class VarMuCell final : public IGainCell {
 public:
     void prepare(double runRate, int maxBlockSize) override;
@@ -30,25 +30,24 @@ public:
     void process(GainCellBlock& block) noexcept override;
     void setParams(const EngineParams& params) noexcept override;
 
-    // Static control-voltage seam (ticket 02). Ticket 03 replaces the manual
-    // setter with the detector output.
+    // External control seam. Calling this disables the internal detector.
     void setControlVoltage(float volts) noexcept;
+    void setInternalControl(bool enabled) noexcept;
+    [[nodiscard]] bool isInternalControl() const noexcept { return internalControl_; }
     [[nodiscard]] float controlVoltage() const noexcept { return controlVoltage_; }
 
-    // Control voltage that produces a requested static gain reduction on the
-    // given channel's operating point.
     [[nodiscard]] float controlVoltageForReductionDb(float reductionDb,
                                                      int channel = 0) const noexcept;
-
-    // Static gain reduction implied by Bias and the control voltage. The
-    // reference is each channel's own rest gain at that Bias.
     [[nodiscard]] float gainReductionDb(int channel = 0) const noexcept;
 
     [[nodiscard]] const KorenCurve& curve() const noexcept { return curve_; }
 
 private:
     void rebuild() noexcept;
+    void updateDerived() noexcept;
     void updateReduction() noexcept;
+    [[nodiscard]] float controlForReduction(float reductionDb) const noexcept;
+    [[nodiscard]] float sampleRate() const noexcept;
 
     static constexpr float kBiasVoltsPerStep = 1.0f;
     static constexpr float kBalanceVolts = 4.0f;
@@ -56,16 +55,25 @@ private:
     static constexpr float kNominalBias = 5.0f;
     static constexpr float kMaxControlVolts = 40.0f;
     static constexpr float kMaxDriveVolts = 1.0e6f;
+    static constexpr int kControlTableSize = 65;
+    static constexpr float kControlTableStepDb = 0.5f;
 
     KorenCurve curve_{};
+    TimingNetwork timing_{};
     EngineParams params_{};
     float biasGridVolts_[2] = {-kNominalBias * kBiasVoltsPerStep, -kNominalBias* kBiasVoltsPerStep};
+    float controlTable_[kControlTableSize]{};
     float makeup_ = 1.0f;
     float driveScale_ = 1.0f;
+    float thresholdDb_ = 6.0f;
+    float detectorCoefficient_ = 0.0f;
+    float detectorState_ = 0.0f;
+    float sampleRate_ = 48000.0f;
     float controlVoltage_ = 0.0f;
     float reductionDb_[2] = {0.0f, 0.0f};
     int builtSeed_ = 0;
     bool built_ = false;
+    bool internalControl_ = true;
 };
 
 } // namespace mesh_dsp

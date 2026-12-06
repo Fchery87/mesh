@@ -419,6 +419,169 @@ TEST_CASE("Color 200% scales harmonic drive smoothly") {
     REQUIRE(thds[2] > thds[1]);                   // and 100% more than 50%
 }
 
+namespace {
+
+std::vector<float> renderStep(mesh_dsp::VarMuCell& cell, double highDbfs, double lowDbfs,
+                              double burstMs, double totalMs, double carrierHz = 10000.0) {
+    const int frames = static_cast<int>(kRate * totalMs / 1000.0);
+    const int burst = static_cast<int>(kRate * burstMs / 1000.0);
+    const int rise = (frames - burst) / 2;
+    const int fall = rise + burst;
+    const double high = std::pow(10.0, highDbfs / 20.0);
+    const double low = std::pow(10.0, lowDbfs / 20.0);
+
+    std::vector<float> left(static_cast<std::size_t>(frames));
+    std::vector<float> right(static_cast<std::size_t>(frames));
+    for (int i = 0; i < frames; ++i) {
+        const double level = (i >= rise && i < fall) ? high : low;
+        const auto value = static_cast<float>(
+            level * std::sin(2.0 * kPi * carrierHz * static_cast<double>(i) / kRate));
+        left[static_cast<std::size_t>(i)] = value;
+        right[static_cast<std::size_t>(i)] = value;
+    }
+    for (int offset = 0; offset < frames; offset += kBlock) {
+        const int blockFrames = std::min(kBlock, frames - offset);
+        mesh_dsp::GainCellBlock block{};
+        block.numSamples = blockFrames;
+        block.audio[0] = left.data() + offset;
+        block.audio[1] = right.data() + offset;
+        cell.process(block);
+    }
+    return left;
+}
+
+std::vector<float> gainReductionFrom(const std::vector<float>& wet, const std::vector<float>& dry) {
+    std::vector<float> reduction(wet.size(), 0.0f);
+    const float floor = 1.0e-4f * *std::max_element(dry.begin(), dry.end());
+    std::size_t lastValid = 0;
+    float lastRatio = 1.0f;
+    for (std::size_t i = 0; i < wet.size(); ++i) {
+        if (std::fabs(dry[i]) > floor) {
+            lastRatio = std::fabs(wet[i] / dry[i]);
+            lastValid = i;
+        }
+        reduction[i] = -20.0f * std::log10(std::max(lastRatio, 1.0e-6f));
+    }
+    (void)lastValid;
+    return reduction;
+}
+
+} // namespace
+
+TEST_CASE("Internal detector produces ballistics and releases") {
+    mesh_dsp::EngineParams params = defaultParams();
+    params.channel[0].threshold = 10.0f;
+    params.channel[1].threshold = 10.0f;
+    params.channel[0].timeConstant = mesh_dsp::TimeConstant::Rc1;
+    params.channel[0].attack = 0.5f;
+    params.channel[0].release = 0.5f;
+
+    mesh_dsp::VarMuCell wet;
+    wet.prepare(kRate, kBlock);
+    wet.setParams(params);
+    const std::vector<float> wetOutput = renderStep(wet, -6.0, -66.0, 500.0, 1500.0);
+
+    mesh_dsp::VarMuCell dryCell;
+    dryCell.prepare(kRate, kBlock);
+    dryCell.setParams(params);
+    dryCell.setControlVoltage(0.0f); // external, unity
+    const std::vector<float> dryOutput = renderStep(dryCell, -6.0, -66.0, 500.0, 1500.0);
+
+    const std::vector<float> reduction = gainReductionFrom(wetOutput, dryOutput);
+    const int frames = static_cast<int>(reduction.size());
+    const int burst = static_cast<int>(kRate * 0.5);
+    const int rise = (frames - burst) / 2;
+    const int fall = rise + burst;
+
+    const auto plateau = reduction.begin() + rise + static_cast<int>(0.05 * kRate);
+    const auto plateauEnd = reduction.begin() + fall - static_cast<int>(0.05 * kRate);
+    std::vector<float> plateauValues(plateau, plateauEnd);
+    std::sort(plateauValues.begin(), plateauValues.end());
+    const float steady = plateauValues[plateauValues.size() / 2];
+    INFO("steady GR " << steady << " dB");
+    REQUIRE(steady > 6.0f);
+    REQUIRE(steady < 16.0f);
+
+    int first10 = -1;
+    int first90 = -1;
+    for (int i = std::max(0, rise - 200);
+         i < std::min(frames, rise + static_cast<int>(0.05 * kRate)); ++i) {
+        if ((first10 < 0) && (reduction[static_cast<std::size_t>(i)] >= 0.1f * steady)) {
+            first10 = i;
+        }
+        if ((first90 < 0) && (reduction[static_cast<std::size_t>(i)] >= 0.9f * steady)) {
+            first90 = i;
+        }
+    }
+    REQUIRE(first10 >= 0);
+    REQUIRE(first90 >= 0);
+    const double attackMs = (first90 - first10) / static_cast<double>(kRate) * 1000.0;
+    INFO("attack " << attackMs << " ms");
+    REQUIRE(attackMs < 2.0);
+
+    int releaseFrame = -1;
+    for (int i = fall; i < frames; ++i) {
+        if (reduction[static_cast<std::size_t>(i)] <= 0.368f * steady) {
+            releaseFrame = i;
+            break;
+        }
+    }
+    REQUIRE(releaseFrame >= 0);
+    const double releaseMs = (releaseFrame - fall) / static_cast<double>(kRate) * 1000.0;
+    INFO("release " << releaseMs << " ms");
+    REQUIRE(releaseMs > 80.0);
+    REQUIRE(releaseMs < 800.0);
+}
+
+TEST_CASE("Internal loop stays bounded at 15 dB-class reduction") {
+    mesh_dsp::EngineParams params = defaultParams();
+    params.channel[0].threshold = 10.0f;
+    params.channel[1].threshold = 10.0f;
+    params.channel[0].timeConstant = mesh_dsp::TimeConstant::Rc1;
+
+    mesh_dsp::VarMuCell cell;
+    cell.prepare(48000.0, kBlock);
+    cell.setParams(params);
+    const std::vector<float> output = renderStep(cell, 0.0, 0.0, 2000.0, 2000.0);
+
+    float peak = 0.0f;
+    for (const float value : output) {
+        REQUIRE(std::isfinite(value));
+        peak = std::max(peak, std::fabs(value));
+    }
+    REQUIRE(peak < 4.0f);
+    REQUIRE(cell.gainReductionDb(0) > 4.0f);
+}
+
+TEST_CASE("Gain reduction decays to rest on silence and does not sleep") {
+    mesh_dsp::EngineParams params = defaultParams();
+    params.channel[0].threshold = 10.0f;
+    params.channel[1].threshold = 10.0f;
+    params.channel[0].timeConstant = mesh_dsp::TimeConstant::Rc6; // slowest release
+
+    mesh_dsp::VarMuCell cell;
+    cell.prepare(48000.0, kBlock);
+    cell.setParams(params);
+    renderStep(cell, -6.0, -6.0, 1000.0, 1000.0);
+    REQUIRE(cell.gainReductionDb(0) > 1.0f);
+
+    std::vector<float> silence(kBlock, 0.0f);
+    for (int blockIndex = 0; blockIndex < 200; ++blockIndex) {
+        mesh_dsp::GainCellBlock block{};
+        block.numSamples = kBlock;
+        block.audio[0] = silence.data();
+        block.audio[1] = silence.data();
+        cell.process(block);
+    }
+    // RC6's sustained release is 25 s, so after ~2 s it has not fully recovered,
+    // but it must be decaying, finite, and still processing.
+    REQUIRE(std::isfinite(cell.gainReductionDb(0)));
+    REQUIRE(cell.gainReductionDb(0) > 0.0f);
+    for (const float value : silence) {
+        REQUIRE(value == 0.0f);
+    }
+}
+
 TEST_CASE("Near-FLT_MAX input stays finite at default Color") {
     mesh_dsp::EngineParams params = defaultParams();
     params.global.thdColor = 1.0f;

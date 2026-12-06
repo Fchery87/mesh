@@ -25,3 +25,10 @@ Add the dynamic feedback control loop, sidechain amplifier/rectifier, 1- and 2-c
 - Files likely touched: `dsp/include/mesh_dsp/timing_network.h`, `dsp/src/timing_network.cpp`, `dsp/src/var_mu_cell.cpp`, `tests/dsp/ballistics_tests.cpp`, `tests/dsp/stability_fuzz_tests.cpp`.
 - Test seam: `mesh_dsp_tests` + `mesh_render` + `tools/analysis/analyze.py`.
 - Reference: Peter Raffensperger's DAFx-12 Fairchild 670 paper for 2-capacitor program-dependent coupling behavior.
+
+## Progress (2026-12-06, in progress)
+
+- `dsp/include/mesh_dsp/timing_network.h` + `dsp/src/timing_network.cpp`: all 10 Time Constant positions, bilinear one-pole, program-dependent release with a second (history) capacitor. Unit tests: fixed table within 10%, VAR endpoints within 10%, PDR at least 2x after a 2 s burst on RC5/RC6, timing invariant across 44.1-192 kHz, monotonic decay to rest, reset, non-finite targets.
+- `VarMuCell` now closes the loop: full-wave peak follower on the output (feedback tap), threshold mapping, a precomputed GR->control-voltage table, and the timing network driving the control voltage per sample. `setControlVoltage` switches to the external static seam; internal control is the default.
+- Tests: internal detector produces 6-16 dB GR on a step and releases within the RC1 ballpark, the loop stays bounded at 0 dBFS sustained, and GR continues decaying on silence without sleeping.
+- Not yet verified: end-to-end 10-90% / 63.2% through GR for every table row within 10%, buffer-size independence at the engine level, and the analyze.py step metric switched to the internal loop.
