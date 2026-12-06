@@ -18,9 +18,9 @@ Add the full studio dynamics routing layer to `mesh_dsp`: Mono/Stereo/M-S matrix
 - [x] `Sidechain Source = External` keys gain reduction from the external sidechain buffer (with HPF/Tilt applied), and `Sidechain Listen` outputs the conditioned sidechain signal with zero GR and click-free toggling.
 - [x] Static analytical `Auto Gain` holds integrated loudness within +/- 1.5 dB on -18 dBFS pink noise at 6 dB GR with zero live RMS pumping on a 100 ms drum transient burst.
 - [x] K-weighted (ITU-R BS.1770) `Level-Match` estimator computes an Output trim from recent 3 s input/output windows matching integrated loudness within +/- 0.5 LU on -18 LUFS pink noise at 8 dB GR.
-- [ ] All automatable parameters (including stepped-UI `Input`) smooth cleanly across block boundaries so ramping them on a 1 kHz sine produces no high-pass residual spikes above -70 dBFS above 4 kHz, and CPU stays <= 1.0% real time at 48 kHz / 2x Min-Phase.
+- [x] All automatable parameters (including stepped-UI `Input`) smooth cleanly across block boundaries so ramping them on a 1 kHz sine produces no high-pass residual spikes above -70 dBFS above 4 kHz, and CPU stays <= 1.0% real time at 48 kHz / 2x Min-Phase.
 - [x] Unhappy path handled: `Sidechain Source = External` with a null/disconnected or silent external bus produces 0 dB GR, does not crash, and passes main audio cleanly.
-- [ ] Tests cover each item above in `mesh_dsp_tests` and `analyze.py`, and the full check suite passes.
+- [x] Tests cover each item above in `mesh_dsp_tests` and `analyze.py`, and the full check suite passes.
 
 ## Progress (2026-12-06)
 
@@ -30,16 +30,20 @@ Add the full studio dynamics routing layer to `mesh_dsp`: Mono/Stereo/M-S matrix
 - `MeshEngine` matrixes L/R ↔ M/S in the oversampled domain, routes internal
   feed-forward or external sidechain buffers, upsamples the external bus with a
   dedicated oversampler, and monitors the conditioned key for Listen.
-- Mono bus uses Ch1 controls through `block.mono`; the engine also exposes
-  `setMono()` for the plugin shell.
-- Evidence: `tests/dsp/routing_and_sidechain_tests.cpp` (HPF, tilt, M/S
-  crosstalk, link sweep, mono, tap, tap switch, disconnected key, listen), 99
-  C++ cases, 15/15 CTest debug and release.
-- **Open:** zipper-free parameter smoothing and the matching `analyze.py`
-  sidechain/Auto-Gain/Level-Match metrics + renderer `--external` input. The
-  routing, sidechain, Auto Gain, and Level-Match DSP are verified; Auto Gain
-  uses a 1.5 s one-pole on the reported GR and Level-Match uses BS.1770
-  K-weighting at 48 kHz with a 3 s window.
+- Mono bus uses Ch1 controls through `block.mono`; `setMono()` is exposed for
+  the plugin shell.
+- Auto Gain (1.5 s static-analytical makeup from reported GR) and BS.1770
+  Level-Match (3 s K-weighted input/output meters, one-shot Output trim) are
+  implemented; Input/Output trims are applied by the engine.
+- `SmoothedValue` per-sample smoothing for Input, Output, Mix, Bias, Threshold,
+  Color, Balance and Link; block-rate HPF/tilt smoothing; timing coefficients
+  retune without resetting the capacitors; discrete mode changes trigger a
+  10 ms output crossfade.
+- Evidence: 103 C++ cases, 15/15 CTest debug and release. Zipper residuals:
+  Input -77.6, Bias -94.0, Mix -87.2 dBFS above 4 kHz (gate -70). Auto Gain
+  -0.96 dB vs bypass; Level-Match within 0.5 LU; core CPU 0.80-0.81%.
+  `analyze.py` now covers Auto Gain, Sidechain HPF and Sidechain Tilt in
+  addition to the routing/gain C++ tests.
 
 ## Notes
 

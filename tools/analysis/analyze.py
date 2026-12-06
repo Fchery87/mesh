@@ -1043,6 +1043,130 @@ def measure_bypass_null(
     )
 
 
+def measure_auto_gain(
+    renderer: Renderer, outdir: Path, rate: int, has_mix: bool, has_auto_gain: bool
+) -> Metric:
+    common = (
+        "--signal", "pink",
+        "--db", "-18",
+        "--noise-seed", "7",
+        "--seconds", "8.0",
+        "--rate", str(rate),
+        "--cell", "varmu",
+        "--reduction-db", "6",
+        "--thd", "0",
+    )
+    bypass = renderer.render("autogain_bypass", *common, "--mix", "0")
+    auto = renderer.render("autogain_on", *common, "--auto-gain")
+    reference = amplitude_to_db(rms(mono(bypass)))
+    measured = amplitude_to_db(rms(mono(auto)))
+    error = measured - reference
+    available = has_mix and has_auto_gain
+    return Metric(
+        name="Auto Gain loudness",
+        status="baseline" if not available else ("ok" if abs(error) <= 1.5 else "fail"),
+        value=finite(error),
+        unit="dB vs bypass",
+        detail=(
+            "Auto Gain is not applied yet"
+            if not available
+            else f"6 dB GR, -18 dBFS pink; bypass {reference:.2f} dBFS, auto {measured:.2f} dBFS"
+        ),
+        threshold="+/- 1.5 dB vs bypass",
+        extra={"bypass_dbfs": reference, "auto_dbfs": measured},
+    )
+
+
+def measure_sidechain_hpf(
+    renderer: Renderer, outdir: Path, rate: int, has_mix: bool
+) -> Metric:
+    # Spec key: 0 dBFS 60 Hz plus -18 dBFS 1 kHz. The renderer's signal
+    # generator is single-tone, so write the combined float WAV.
+    frames = rate * 2
+    time = np.arange(frames) / float(rate)
+    combined = np.sin(2.0 * np.pi * 60.0 * time) + (0.125 * np.sin(2.0 * np.pi * 1000.0 * time))
+    combined_path = renderer.workdir / "sidechain_combined.wav"
+    sf.write(combined_path, np.column_stack([combined, combined]), rate, subtype="FLOAT")
+
+    base = (
+        "--in", str(combined_path),
+        "--cell", "varmu",
+        "--tap", "feedforward",
+        "--threshold", "9",
+        "--thd", "0",
+    )
+    dry = renderer.render("sc_hpf_dry", *base, "--mix", "0")
+    off = renderer.render("sc_hpf_off", *base)
+    on = renderer.render("sc_hpf_on", *base, "--hpf", "200")
+    reference = amplitude_to_db(rms(mono(dry)[4096:]))
+    gr_off = reference - amplitude_to_db(rms(mono(off)[4096:]))
+    gr_on = reference - amplitude_to_db(rms(mono(on)[4096:]))
+    drop = gr_off - gr_on
+    return Metric(
+        name="Sidechain HPF",
+        status="baseline" if not has_mix else ("ok" if drop >= 12.0 else "fail"),
+        value=finite(drop),
+        unit="dB GR removed at 60 Hz",
+        detail=(
+            "sidechain routing is not applied yet"
+            if not has_mix
+            else (
+                f"combined 60 Hz + 1 kHz key: GR {gr_off:.1f} dB off, "
+                f"{gr_on:.1f} dB with HPF 200 Hz"
+            )
+        ),
+        threshold=">= 12 dB GR drop",
+        extra={"gr_off_db": gr_off, "gr_on_db": gr_on},
+    )
+
+
+def measure_sidechain_tilt(
+    renderer: Renderer, outdir: Path, rate: int, has_mix: bool
+) -> Metric:
+    def gr_at(frequency: float, tilt: float) -> float:
+        base = (
+            "--signal", "sine",
+            "--freq", str(frequency),
+            "--db", "-6",
+            "--seconds", "1.5",
+            "--rate", str(rate),
+            "--cell", "varmu",
+            "--tap", "feedforward",
+            "--threshold", "8",
+            "--tilt", str(tilt),
+        )
+        dry = renderer.render(f"tilt_{frequency:g}_{tilt:g}_dry", *base, "--mix", "0")
+        wet = renderer.render(f"tilt_{frequency:g}_{tilt:g}_wet", *base)
+        return amplitude_to_db(rms(mono(dry)[4096:])) - amplitude_to_db(rms(mono(wet)[4096:]))
+
+    low_minus = gr_at(200.0, -6.0)
+    low_plus = gr_at(200.0, 6.0)
+    high_minus = gr_at(5000.0, -6.0)
+    high_plus = gr_at(5000.0, 6.0)
+    passed = (high_plus > high_minus) and (low_plus < low_minus)
+    return Metric(
+        name="Sidechain tilt",
+        status="baseline" if not has_mix else ("ok" if passed else "fail"),
+        value=finite(high_plus - high_minus),
+        unit="dB GR change at 5 kHz",
+        detail=(
+            "sidechain routing is not applied yet"
+            if not has_mix
+            else (
+                f"200 Hz GR -6/+6: {low_minus:.1f}/{low_plus:.1f} dB; "
+                f"5 kHz GR -6/+6: {high_minus:.1f}/{high_plus:.1f} dB"
+            )
+        ),
+        threshold="+6 dB tilt: more 5 kHz GR, less 200 Hz GR",
+        extra={
+            "low_minus_db": low_minus,
+            "low_plus_db": low_plus,
+            "high_minus_db": high_minus,
+            "high_plus_db": high_plus,
+        },
+    )
+
+
 def measure_drop_in(renderer: Renderer, outdir: Path, path: Path) -> Metric:
     if not path.is_file():
         raise AnalysisError(f"drop-in WAV not found: {path}")
@@ -1228,6 +1352,12 @@ def main(argv: list[str] | None = None) -> int:
             "true bypass": renderer.flag_has_effect(("--bypass",), probe),
             "oversampling": renderer.flag_has_effect(("--oversampling", "8"), probe),
             "phase mode": renderer.flag_has_effect(("--phase", "linear"), probe),
+            "sidechain routing": renderer.flag_has_effect(
+                ("--tap", "feedforward"), (*probe, "--cell", "varmu", "--threshold", "8")
+            ),
+            "auto gain": renderer.flag_has_effect(
+                ("--auto-gain",), (*probe, "--cell", "varmu", "--reduction-db", "6")
+            ),
             "THD/color": renderer.flag_has_effect(
                 ("--thd", "2"), (*probe, "--cell", "varmu", "--reduction-db", "6")
             ),
@@ -1243,6 +1373,15 @@ def main(argv: list[str] | None = None) -> int:
             measure_aliasing(renderer, outdir, args.rate, capabilities["oversampling"]),
             measure_parallel_ripple(renderer, outdir, args.rate, capabilities["parallel mix"]),
             measure_delta_null(renderer, outdir, args.rate, capabilities["delta"]),
+            measure_auto_gain(
+                renderer,
+                outdir,
+                args.rate,
+                capabilities["parallel mix"],
+                capabilities["auto gain"],
+            ),
+            measure_sidechain_hpf(renderer, outdir, args.rate, capabilities["sidechain routing"]),
+            measure_sidechain_tilt(renderer, outdir, args.rate, capabilities["sidechain routing"]),
             measure_bypass_null(
                 renderer,
                 outdir,

@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 #include <doctest/doctest.h>
@@ -74,6 +75,92 @@ void render(mesh_dsp::MeshEngine& engine, std::vector<float>& left, std::vector<
         float* channels[2] = {left.data() + offset, right.data() + offset};
         engine.process(channels, 2, count);
     }
+}
+
+// Residual above 4 kHz after removing the 1 kHz carrier. A parameter step at a
+// block boundary splatters broadband energy; a smoothed ramp does not.
+double highPassResidualDb(const std::vector<float>& signal, int start, int end) {
+    const double omega = (2.0 * kPi * 1000.0) / kRate;
+    double sinSin = 0.0;
+    double cosCos = 0.0;
+    double sinCos = 0.0;
+    double ySin = 0.0;
+    double yCos = 0.0;
+    for (int i = start; i < end; ++i) {
+        const double s = std::sin(omega * i);
+        const double c = std::cos(omega * i);
+        const double y = static_cast<double>(signal[static_cast<std::size_t>(i)]);
+        sinSin += s * s;
+        cosCos += c * c;
+        sinCos += s * c;
+        ySin += y * s;
+        yCos += y * c;
+    }
+    const double determinant = (sinSin * cosCos) - (sinCos * sinCos);
+    const double a = ((ySin * cosCos) - (yCos * sinCos)) / determinant;
+    const double b = ((yCos * sinSin) - (ySin * sinCos)) / determinant;
+
+    const double w0 = (2.0 * kPi * 4000.0) / kRate;
+    const double cw = std::cos(w0);
+    const double alpha = std::sin(w0) / (2.0 * 0.7071067811865476);
+    const double a0 = 1.0 + alpha;
+    struct Biquad {
+        double b0;
+        double b1;
+        double b2;
+        double a1;
+        double a2;
+        double z1 = 0.0;
+        double z2 = 0.0;
+    };
+    Biquad first{((1.0 + cw) * 0.5) / a0, -(1.0 + cw) / a0, ((1.0 + cw) * 0.5) / a0,
+                 (-2.0 * cw) / a0, (1.0 - alpha) / a0};
+    Biquad second = first;
+    const auto process = [](Biquad& filter, double input) {
+        const double output = (filter.b0 * input) + filter.z1;
+        filter.z1 = (filter.b1 * input) - (filter.a1 * output) + filter.z2;
+        filter.z2 = (filter.b2 * input) - (filter.a2 * output);
+        return output;
+    };
+
+    double energy = 0.0;
+    int count = 0;
+    for (int i = start; i < end; ++i) {
+        const double carrier = (a * std::sin(omega * i)) + (b * std::cos(omega * i));
+        const double residual = static_cast<double>(signal[static_cast<std::size_t>(i)]) - carrier;
+        const double filtered = process(second, process(first, residual));
+        energy += filtered * filtered;
+        ++count;
+    }
+    return 20.0 * std::log10(std::max(std::sqrt(energy / std::max(count, 1)), 1.0e-30));
+}
+
+std::vector<float> renderRamp(mesh_dsp::MeshEngine& engine, mesh_dsp::VarMuCell* cell,
+                              mesh_dsp::EngineParams params,
+                              const std::function<void(mesh_dsp::EngineParams&, float)>& apply,
+                              float externalReductionDb = -1.0f) {
+    constexpr int frames = kRate * 2;
+    constexpr int block = 256;
+    engine.prepare(kRate, block);
+    engine.setParams(params);
+    if (cell != nullptr) {
+        engine.setGainCell(cell);
+        if (externalReductionDb > 0.0f) {
+            cell->setControlVoltage(cell->controlVoltageForReductionDb(externalReductionDb));
+        }
+    }
+    std::vector<float> left = makeTone(frames, 0.125, 1000.0);
+    std::vector<float> right = left;
+    for (int offset = 0; offset < frames; offset += block) {
+        const int count = std::min(block, frames - offset);
+        const float progress =
+            std::min(1.0f, static_cast<float>(offset) / static_cast<float>(kRate));
+        apply(params, progress);
+        engine.setParams(params);
+        float* channels[2] = {left.data() + offset, right.data() + offset};
+        engine.process(channels, 2, count);
+    }
+    return left;
 }
 
 } // namespace
@@ -166,4 +253,53 @@ TEST_CASE("Level-Match trim restores loudness at 8 dB GR") {
     const float outputLufs = engine.outputLufs();
     INFO("matched input " << inputLufs << " LUFS, output " << outputLufs << " LUFS");
     REQUIRE(std::abs(inputLufs - outputLufs) < 0.5f);
+}
+
+TEST_CASE("Ramped Input, Bias and Mix produce no zipper above 4 kHz") {
+    mesh_dsp::EngineParams base = baseParams();
+    base.global.mix = 1.0f;
+
+    mesh_dsp::MeshEngine inputEngine;
+    const std::vector<float> inputRamp =
+        renderRamp(inputEngine, nullptr, base, [](mesh_dsp::EngineParams& params, float progress) {
+            const float db = -6.0f + (12.0f * progress);
+            params.channel[0].inputDb = db;
+            params.channel[1].inputDb = db;
+        });
+    const double inputResidual = highPassResidualDb(inputRamp, kRate / 10, kRate);
+    INFO("Input ramp residual " << inputResidual << " dBFS");
+    REQUIRE(inputResidual < -70.0);
+
+    mesh_dsp::EngineParams biasBase = baseParams();
+    biasBase.channel[0].bias = 4.0f;
+    biasBase.channel[1].bias = 4.0f;
+    mesh_dsp::VarMuCell biasCell;
+    mesh_dsp::MeshEngine biasEngine;
+    const std::vector<float> biasRamp = renderRamp(
+        biasEngine, &biasCell, biasBase,
+        [](mesh_dsp::EngineParams& params, float progress) {
+            const float bias = 4.0f + (2.0f * progress);
+            params.channel[0].bias = bias;
+            params.channel[1].bias = bias;
+        },
+        // external 6 dB below
+        6.0f);
+    const double biasResidual = highPassResidualDb(biasRamp, kRate / 10, kRate);
+    INFO("Bias ramp residual " << biasResidual << " dBFS");
+    REQUIRE(biasResidual < -70.0);
+
+    mesh_dsp::EngineParams mixBase = baseParams();
+    mixBase.global.mix = 0.0f;
+    mixBase.channel[0].bias = 5.0f;
+    mixBase.channel[1].bias = 5.0f;
+    mesh_dsp::VarMuCell mixCell;
+    mesh_dsp::MeshEngine mixEngine;
+    const std::vector<float> mixRamp = renderRamp(
+        mixEngine, &mixCell, mixBase,
+        [](mesh_dsp::EngineParams& params, float progress) { params.global.mix = progress; },
+        // external 6 dB below
+        6.0f);
+    const double mixResidual = highPassResidualDb(mixRamp, kRate / 10, kRate);
+    INFO("Mix ramp residual " << mixResidual << " dBFS");
+    REQUIRE(mixResidual < -70.0);
 }

@@ -75,6 +75,11 @@ Ballistics ballisticsFor(TimeConstant timeConstant, float attackNormalized,
 
 void TimingNetwork::prepare(double sampleRate, const Ballistics& ballistics) noexcept {
     sampleRate_ = static_cast<float>((sampleRate > 0.0) ? sampleRate : 48000.0);
+    retune(ballistics);
+    reset();
+}
+
+void TimingNetwork::retune(const Ballistics& ballistics) noexcept {
     const float attackTau = attackTauMs(ballistics.attackMs) * 1.0e-3f;
     baseReleaseTau_ = std::max(ballistics.releaseMs, 0.1f) * 1.0e-3f;
     maxReleaseTau_ = std::max(ballistics.sustainedReleaseMs, 0.0f) * 1.0e-3f;
@@ -85,24 +90,17 @@ void TimingNetwork::prepare(double sampleRate, const Ballistics& ballistics) noe
     programDependent_ = (maxReleaseTau_ > (baseReleaseTau_ * 1.05f));
     if (programDependent_) {
         // Program history: charges over a fixed 2 s time constant and discharges
-        // over 25x the row's ceiling, so a long burst reaches the "up to" value
-        // while the memory still decays over minutes of silence. Coefficients
-        // are exponential and kept in double: the bilinear pole rounds to -1 in
-        // float for these time constants.
+        // over 25x the row's ceiling.
         const double historyAttackTau = kProgramHistoryTauMs * 1.0e-3;
         const double historyReleaseTau = 25.0 * static_cast<double>(maxReleaseTau_);
         historyAttackAlpha_ = 1.0 - std::exp(-1.0 / (historyAttackTau * sampleRate_));
         historyReleaseAlpha_ = 1.0 - std::exp(-1.0 / (historyReleaseTau * sampleRate_));
-        // Full history reaches the row's "up to" ceiling; the release ratio is
-        // 1 + programExtra * history^2 so a short burst contributes almost
-        // nothing while a 2 s burst clears the spec's 2x minimum.
         programExtra_ = (maxReleaseTau_ / baseReleaseTau_) - 1.0f;
     } else {
         programExtra_ = 0.0f;
         historyAttackAlpha_ = 0.0;
         historyReleaseAlpha_ = 0.0;
     }
-    reset();
 }
 
 void TimingNetwork::reset() noexcept {

@@ -4,6 +4,7 @@
 #include "mesh_dsp/koren_curve.h"
 #include "mesh_dsp/params.h"
 #include "mesh_dsp/sidechain_eq.h"
+#include "mesh_dsp/smoothed_value.h"
 #include "mesh_dsp/timing_network.h"
 
 namespace mesh_dsp {
@@ -91,6 +92,14 @@ private:
     float tapBlend_ = 1.0f;
     float tapStep_ = 0.0f;
     float tapPreviousLevel_[2] = {0.0f, 0.0f};
+    SmoothedValue biasSmooth_[2]{};
+    SmoothedValue thresholdSmooth_[2]{};
+    SmoothedValue colorSmooth_{};
+    SmoothedValue balanceSmooth_{};
+    SmoothedValue linkSmooth_{};
+    float hpfSmoothed_ = 0.0f;
+    float tiltSmoothed_ = 0.0f;
+    bool smoothersPrimed_ = false;
     SidechainTap lastTap_ = SidechainTap::Feedback;
     SidechainSource lastSource_ = SidechainSource::Internal;
     int builtSeed_ = 0;

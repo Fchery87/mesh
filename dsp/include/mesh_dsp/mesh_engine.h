@@ -7,6 +7,7 @@
 #include "mesh_dsp/output_stage.h"
 #include "mesh_dsp/oversampler.h"
 #include "mesh_dsp/params.h"
+#include "mesh_dsp/smoothed_value.h"
 #include "mesh_dsp/transformer.h"
 
 namespace mesh_dsp {
@@ -117,6 +118,9 @@ private:
     TubeOutputStage outputStage_{};
     LoudnessMeter inputMeter_{};
     LoudnessMeter outputMeter_{};
+    SmoothedValue inputGain_[kMaxChannels]{};
+    SmoothedValue outputGain_[kMaxChannels]{};
+    SmoothedValue mixGain_{};
     int activeConfig_ = 0;
     int latency_ = 0;
     double sampleRate_ = 48000.0;

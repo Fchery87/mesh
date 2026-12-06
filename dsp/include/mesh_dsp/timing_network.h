@@ -42,6 +42,9 @@ struct Ballistics {
 class TimingNetwork {
 public:
     void prepare(double sampleRate, const Ballistics& ballistics) noexcept;
+    // Update coefficients without resetting the capacitors; used for
+    // automation/time-constant changes mid-stream.
+    void retune(const Ballistics& ballistics) noexcept;
     void reset() noexcept;
 
     // Audio thread. `target` is the rectified sidechain level in volts.

@@ -90,6 +90,31 @@ void VarMuCell::updateDerived() noexcept {
                          (params_.channel[0].attack == params_.channel[1].attack) &&
                          (params_.channel[0].release == params_.channel[1].release);
 
+    if (!smoothersPrimed_) {
+        for (int channel = 0; channel < 2; ++channel) {
+            biasSmooth_[channel].reset(biasGridVolts_[channel]);
+            thresholdSmooth_[channel].reset(thresholdDb_[channel]);
+        }
+        colorSmooth_.reset(params_.global.thdColor);
+        balanceSmooth_.reset(params_.global.balance * kBalanceVolts);
+        linkSmooth_.reset(params_.global.detectorLink);
+        hpfSmoothed_ = params_.global.sidechainHpfHz;
+        tiltSmoothed_ = params_.global.sidechainTiltDb;
+        smoothersPrimed_ = true;
+    } else {
+        for (int channel = 0; channel < 2; ++channel) {
+            biasSmooth_[channel].setTarget(biasGridVolts_[channel]);
+            thresholdSmooth_[channel].setTarget(thresholdDb_[channel]);
+        }
+        colorSmooth_.setTarget(params_.global.thdColor);
+        balanceSmooth_.setTarget(params_.global.balance * kBalanceVolts);
+        linkSmooth_.setTarget(params_.global.detectorLink);
+        // Block-rate one-pole: the EQ state stays continuous while the
+        // coefficients move toward the new HPF/tilt setting.
+        hpfSmoothed_ += 0.15f * (params_.global.sidechainHpfHz - hpfSmoothed_);
+        tiltSmoothed_ += 0.15f * (params_.global.sidechainTiltDb - tiltSmoothed_);
+    }
+
     bool timingChanged = !timingReady_ || (sampleRate() != timingRate_);
     for (int channel = 0; (channel < 2) && !timingChanged; ++channel) {
         timingChanged = (params_.channel[channel].timeConstant != timingTimeConstant_[channel]) ||
@@ -97,12 +122,17 @@ void VarMuCell::updateDerived() noexcept {
                         (params_.channel[channel].release != timingRelease_[channel]);
     }
     if (timingChanged) {
+        const bool rateChanged = (sampleRate() != timingRate_);
         for (int channel = 0; channel < 2; ++channel) {
             Ballistics ballistics =
                 ballisticsFor(params_.channel[channel].timeConstant,
                               params_.channel[channel].attack, params_.channel[channel].release);
             ballistics.attackMs *= loopAttackScale(ballistics.attackMs);
-            timing_[channel].prepare(sampleRate(), ballistics);
+            if (timingReady_ && !rateChanged) {
+                timing_[channel].retune(ballistics);
+            } else {
+                timing_[channel].prepare(sampleRate(), ballistics);
+            }
             timingTimeConstant_[channel] = params_.channel[channel].timeConstant;
             timingAttack_[channel] = params_.channel[channel].attack;
             timingRelease_[channel] = params_.channel[channel].release;
@@ -111,7 +141,7 @@ void VarMuCell::updateDerived() noexcept {
         timingRate_ = sampleRate();
     }
 
-    sidechainEq_.setParams(params_.global.sidechainHpfHz, params_.global.sidechainTiltDb);
+    sidechainEq_.setParams(hpfSmoothed_, tiltSmoothed_);
 
     for (int channel = 0; channel < 2; ++channel) {
         for (int index = 0; index < kControlTableSize; ++index) {
@@ -133,11 +163,22 @@ void VarMuCell::prepare(double runRate, int /*maxBlockSize*/) {
     tapStep_ = static_cast<float>(1.0 / (kTapCrossfadeSeconds * sampleRate_));
     detectorState_[0] = 0.0f;
     detectorState_[1] = 0.0f;
+    for (int channel = 0; channel < 2; ++channel) {
+        biasSmooth_[channel].prepare(sampleRate_, 0.010);
+        thresholdSmooth_[channel].prepare(sampleRate_, 0.010);
+    }
+    colorSmooth_.prepare(sampleRate_, 0.005);
+    balanceSmooth_.prepare(sampleRate_, 0.005);
+    linkSmooth_.prepare(sampleRate_, 0.010);
+    smoothersPrimed_ = false;
     sidechainEq_.prepare(sampleRate_);
     if (!built_) {
         rebuild();
     }
     updateDerived();
+    // The first parameter application after prepare must snap (not glide) from
+    // the engine's default snapshot to the caller's actual settings.
+    smoothersPrimed_ = false;
 }
 
 void VarMuCell::setParams(const EngineParams& params) noexcept {
@@ -190,6 +231,16 @@ void VarMuCell::reset() noexcept {
     tapBlend_ = 1.0f;
     tapPreviousLevel_[0] = 0.0f;
     tapPreviousLevel_[1] = 0.0f;
+    for (int channel = 0; channel < 2; ++channel) {
+        biasSmooth_[channel].reset(biasGridVolts_[channel]);
+        thresholdSmooth_[channel].reset(thresholdDb_[channel]);
+    }
+    colorSmooth_.reset(params_.global.thdColor);
+    balanceSmooth_.reset(params_.global.balance * kBalanceVolts);
+    linkSmooth_.reset(params_.global.detectorLink);
+    hpfSmoothed_ = params_.global.sidechainHpfHz;
+    tiltSmoothed_ = params_.global.sidechainTiltDb;
+    smoothersPrimed_ = true;
     updateReduction();
 }
 
@@ -304,60 +355,67 @@ void VarMuCell::process(GainCellBlock& block) noexcept {
         return;
     }
 
-    const float balanceVolts = params_.global.balance * kBalanceVolts;
-    const float color = params_.global.thdColor;
-    const bool centered = (balanceVolts == 0.0f);
     const bool mono = block.mono;
     const bool useSidechain = (params_.global.source == SidechainSource::External) ||
                               (params_.global.tap == SidechainTap::FeedForward);
-    const float link = mono ? 1.0f : std::clamp(block.detectorLink, 0.0f, 1.0f);
+    const float linkTarget = mono ? 1.0f : std::clamp(block.detectorLink, 0.0f, 1.0f);
+    linkSmooth_.setTarget(linkTarget);
+    const float linkStart = linkSmooth_.current();
 
     float* left = block.audio[0];
     float* right = block.audio[1];
     const bool stereo = (right != nullptr) && (right != left);
 
-    const auto shapeForChannel = [&](int channel, float sample) -> float {
-        const float gridBase = biasGridVolts_[channel] - controlVoltage_[channel];
-        const float positiveGrid = centered ? gridBase : (gridBase + balanceVolts);
+    const auto shapeForChannel = [&](int channel, float sample, float colorValue,
+                                     float balanceValue, bool centeredValue) -> float {
+        const float gridBase = biasSmooth_[channel].next() - controlVoltage_[channel];
+        const float positiveGrid = centeredValue ? gridBase : (gridBase + balanceValue);
         const float slopeBase = curve_.slope(gridBase);
-        const float slopePositive = centered ? slopeBase : curve_.slope(positiveGrid);
+        const float slopePositive = centeredValue ? slopeBase : curve_.slope(positiveGrid);
         const float linearGain = (slopePositive + slopeBase) * makeup_;
         const float quiescent =
-            centered ? 0.0f : (curve_.current(positiveGrid) - curve_.current(gridBase));
-        return shapeSample(sample, color, gridBase, positiveGrid, slopeBase, slopePositive,
+            centeredValue ? 0.0f : (curve_.current(positiveGrid) - curve_.current(gridBase));
+        return shapeSample(sample, colorValue, gridBase, positiveGrid, slopeBase, slopePositive,
                            linearGain, quiescent);
     };
 
-    const bool singleDetector = stereo && !mono && identicalChannels_ && (link >= 0.999f) &&
+    const bool singleDetector = stereo && !mono && identicalChannels_ && (linkStart >= 0.999f) &&
                                 (controlVoltage_[0] == controlVoltage_[1]);
 
     for (int i = 0; i < block.numSamples; ++i) {
+        float colorNow = colorSmooth_.next();
+        if (std::fabs(colorNow - 1.0f) < 1.0e-4f) {
+            colorNow = 1.0f;
+        }
+        const float balanceNow = balanceSmooth_.next();
+        const bool centeredNow = (balanceNow == 0.0f);
         const bool shared = mono || (!stereo) ||
                             ((biasGridVolts_[0] == biasGridVolts_[1]) &&
-                             (controlVoltage_[0] == controlVoltage_[1]));
+                             (controlVoltage_[0] == controlVoltage_[1]) &&
+                             (biasSmooth_[0].target() == biasSmooth_[1].target()));
 
         float y0 = 0.0f;
         float y1 = 0.0f;
         if (shared) {
             // Both channels normally share Bias and Control Gang, so the
             // operating point and its table lookups are evaluated once.
-            const float gridBase = biasGridVolts_[0] - controlVoltage_[0];
-            const float positiveGrid = centered ? gridBase : (gridBase + balanceVolts);
+            const float gridBase = biasSmooth_[0].next() - controlVoltage_[0];
+            const float positiveGrid = centeredNow ? gridBase : (gridBase + balanceNow);
             const float slopeBase = curve_.slope(gridBase);
-            const float slopePositive = centered ? slopeBase : curve_.slope(positiveGrid);
+            const float slopePositive = centeredNow ? slopeBase : curve_.slope(positiveGrid);
             const float linearGain = (slopePositive + slopeBase) * makeup_;
             const float quiescent =
-                centered ? 0.0f : (curve_.current(positiveGrid) - curve_.current(gridBase));
-            y0 = shapeSample(left[i], color, gridBase, positiveGrid, slopeBase, slopePositive,
+                centeredNow ? 0.0f : (curve_.current(positiveGrid) - curve_.current(gridBase));
+            y0 = shapeSample(left[i], colorNow, gridBase, positiveGrid, slopeBase, slopePositive,
                              linearGain, quiescent);
             if (stereo) {
-                y1 = shapeSample(right[i], color, gridBase, positiveGrid, slopeBase, slopePositive,
-                                 linearGain, quiescent);
+                y1 = shapeSample(right[i], colorNow, gridBase, positiveGrid, slopeBase,
+                                 slopePositive, linearGain, quiescent);
             }
         } else {
-            y0 = shapeForChannel(0, left[i]);
+            y0 = shapeForChannel(0, left[i], colorNow, balanceNow, centeredNow);
             if (stereo) {
-                y1 = shapeForChannel(1, right[i]);
+                y1 = shapeForChannel(1, right[i], colorNow, balanceNow, centeredNow);
             }
         }
 
@@ -384,6 +442,7 @@ void VarMuCell::process(GainCellBlock& block) noexcept {
         }
 
         if (internalControl_) {
+            const float linkNow = linkSmooth_.next();
             float newLevel0 = std::fabs(detectorLeft);
             float newLevel1 = (stereo && !mono) ? std::fabs(detectorRight) : newLevel0;
             if (tapBlend_ < 1.0f) {
@@ -404,9 +463,10 @@ void VarMuCell::process(GainCellBlock& block) noexcept {
             const int count = (!stereo || mono || singleDetector) ? 1 : 2;
             for (int channel = 0; channel < count; ++channel) {
                 const float detector = detectorState_[channel];
-                const float effective = ((1.0f - link) * detector) + (link * linked);
+                const float effective = ((1.0f - linkNow) * detector) + (linkNow * linked);
                 const float levelDb = 20.0f * fastLog10(std::max(effective, 1.0e-9f));
-                const float openLoopGr = std::clamp(levelDb - thresholdDb_[channel], 0.0f, 32.0f);
+                const float thresholdNow = thresholdSmooth_[channel].next();
+                const float openLoopGr = std::clamp(levelDb - thresholdNow, 0.0f, 32.0f);
                 const float smoothedGr = timing_[channel].process(openLoopGr);
                 controlVoltage_[channel] = controlForReduction(smoothedGr, channel);
             }
