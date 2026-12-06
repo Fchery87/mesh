@@ -31,10 +31,10 @@ mesh_dsp::EngineParams paramsFor(mesh_dsp::TimeConstant timeConstant, float atta
 // Renders the step and returns the cell's per-sample gain reduction. The block
 // size is 1 so the reported GR is sampled every frame: the cell's control state
 // is the spec's "GR" metric, free of carrier- and Color-derived ratio ripple.
-std::vector<float> renderReduction(mesh_dsp::VarMuCell& cell, double highDbfs, double lowDbfs,
-                                   double burstMs, double totalMs) {
-    const int frames = static_cast<int>(kRate * totalMs / 1000.0);
-    const int burst = static_cast<int>(kRate * burstMs / 1000.0);
+std::vector<float> renderReduction(mesh_dsp::VarMuCell& cell, int rate, double highDbfs,
+                                   double lowDbfs, double burstMs, double totalMs) {
+    const int frames = static_cast<int>(rate * totalMs / 1000.0);
+    const int burst = static_cast<int>(rate * burstMs / 1000.0);
     const int rise = (frames - burst) / 2;
     const int fall = rise + burst;
     const double high = std::pow(10.0, highDbfs / 20.0);
@@ -45,7 +45,7 @@ std::vector<float> renderReduction(mesh_dsp::VarMuCell& cell, double highDbfs, d
     for (int i = 0; i < frames; ++i) {
         const double level = (i >= rise && i < fall) ? high : low;
         const auto value = static_cast<float>(
-            level * std::sin(2.0 * kPi * 10000.0 * static_cast<double>(i) / kRate));
+            level * std::sin(2.0 * kPi * 10000.0 * static_cast<double>(i) / rate));
         left[static_cast<std::size_t>(i)] = value;
         right[static_cast<std::size_t>(i)] = value;
     }
@@ -70,7 +70,7 @@ struct Measured {
 };
 
 Measured measureBallistics(mesh_dsp::TimeConstant timeConstant, float attackNorm, float releaseNorm,
-                           double burstMs = 300.0) {
+                           double burstMs = 300.0, int rate = kRate) {
     mesh_dsp::EngineParams params = paramsFor(timeConstant, attackNorm, releaseNorm);
     const mesh_dsp::Ballistics ballistics =
         mesh_dsp::ballisticsFor(timeConstant, attackNorm, releaseNorm);
@@ -78,16 +78,16 @@ Measured measureBallistics(mesh_dsp::TimeConstant timeConstant, float attackNorm
         std::max(2000.0, 4.0 * static_cast<double>(ballistics.releaseMs)) + burstMs + 200.0;
 
     mesh_dsp::VarMuCell cell;
-    cell.prepare(kRate, kBlock);
+    cell.prepare(rate, kBlock);
     cell.setParams(params);
-    const std::vector<float> reduction = renderReduction(cell, -3.0, -66.0, burstMs, totalMs);
+    const std::vector<float> reduction = renderReduction(cell, rate, -3.0, -66.0, burstMs, totalMs);
 
     const int frames = static_cast<int>(reduction.size());
-    const int burst = static_cast<int>(kRate * burstMs / 1000.0);
+    const int burst = static_cast<int>(rate * burstMs / 1000.0);
     const int rise = (frames - burst) / 2;
     const int fall = rise + burst;
 
-    const int margin = std::max(1, std::min(static_cast<int>(0.05 * kRate), burst / 4));
+    const int margin = std::max(1, std::min(static_cast<int>(0.05 * rate), burst / 4));
     std::vector<float> plateau(reduction.begin() + rise + margin,
                                reduction.begin() + fall - margin);
     if (plateau.empty()) {
@@ -133,19 +133,19 @@ Measured measureBallistics(mesh_dsp::TimeConstant timeConstant, float attackNorm
         return -1.0;
     };
 
-    const int attackEnd = rise + static_cast<int>(0.1 * kRate);
+    const int attackEnd = rise + static_cast<int>(0.1 * rate);
     const double first10 =
-        risingCrossing(rise - static_cast<int>(0.002 * kRate), attackEnd, 0.1f * steady);
+        risingCrossing(rise - static_cast<int>(0.002 * rate), attackEnd, 0.1f * steady);
     const double first90 =
-        risingCrossing(rise - static_cast<int>(0.002 * kRate), attackEnd, 0.9f * steady);
+        risingCrossing(rise - static_cast<int>(0.002 * rate), attackEnd, 0.9f * steady);
     const double releaseFrame = fallingCrossing(fall, frames, 0.368f * steady);
     if ((first10 < 0.0) || (first90 < 0.0) || (releaseFrame < 0.0)) {
         return {};
     }
 
     Measured measured{};
-    measured.attackMs = (first90 - first10) / static_cast<double>(kRate) * 1000.0;
-    measured.releaseMs = (releaseFrame - fall) / static_cast<double>(kRate) * 1000.0;
+    measured.attackMs = (first90 - first10) / static_cast<double>(rate) * 1000.0;
+    measured.releaseMs = (releaseFrame - fall) / static_cast<double>(rate) * 1000.0;
     measured.steadyDb = steady;
     measured.valid = true;
     return measured;
@@ -156,10 +156,9 @@ void checkRow(mesh_dsp::TimeConstant timeConstant, float attackNorm, float relea
     const mesh_dsp::Ballistics target =
         mesh_dsp::ballisticsFor(timeConstant, attackNorm, releaseNorm);
     const Measured measured = measureBallistics(timeConstant, attackNorm, releaseNorm, burstMs);
-    MESSAGE("TC " << static_cast<int>(timeConstant) << " steady " << measured.steadyDb
-                  << " dB, attack " << measured.attackMs << " ms (target " << target.attackMs
-                  << "), release " << measured.releaseMs << " ms (target " << target.releaseMs
-                  << ")");
+    INFO("TC " << static_cast<int>(timeConstant) << " steady " << measured.steadyDb
+               << " dB, attack " << measured.attackMs << " ms (target " << target.attackMs
+               << "), release " << measured.releaseMs << " ms (target " << target.releaseMs << ")");
     REQUIRE(measured.valid);
     CHECK(std::abs(measured.attackMs - target.attackMs) / target.attackMs <= 0.10);
     CHECK(std::abs(measured.releaseMs - target.releaseMs) / target.releaseMs <= 0.10);
@@ -189,4 +188,23 @@ TEST_CASE("End-to-end VAR endpoints match the table") {
     checkRow(mesh_dsp::TimeConstant::Var3, 1.0f, 1.0f);
     checkRow(mesh_dsp::TimeConstant::Var4, 0.0f, 0.0f);
     checkRow(mesh_dsp::TimeConstant::Var4, 1.0f, 1.0f);
+}
+
+TEST_CASE("Closed-loop attack at 4x is characterized for ticket 04") {
+    // The spec's Time Constant Target Table is defined at 48 kHz with 2x
+    // oversampling (96 kHz), which the tests above verify. The default render
+    // path is 4x (192 kHz); at that rate the peak detector samples the 10 kHz
+    // probe more densely and the closed-loop attack is slower. The timing
+    // network itself is rate-invariant (timing_tests.cpp). This bounds the
+    // known 4x gap so a regression is caught, and ticket 04 (oversampling) will
+    // re-calibrate the render rate.
+    const mesh_dsp::Ballistics target = mesh_dsp::ballisticsFor(mesh_dsp::TimeConstant::Rc1);
+    const Measured measured =
+        measureBallistics(mesh_dsp::TimeConstant::Rc1, 0.5f, 0.5f, 300.0, 192000);
+    INFO("192 kHz RC1 attack " << measured.attackMs << " ms (target " << target.attackMs << ")");
+    REQUIRE(measured.valid);
+    REQUIRE(measured.attackMs > 0.9 * target.attackMs);
+    REQUIRE(measured.attackMs < 1.6 * target.attackMs);
+    // Release is rate-invariant and must still hold.
+    REQUIRE(std::abs(measured.releaseMs - target.releaseMs) / target.releaseMs <= 0.10);
 }

@@ -57,7 +57,6 @@ private:
     };
 
     OnePole fast_{};
-    OnePole history_{};
     bool programDependent_ = false;
     float sampleRate_ = 48000.0f;
     float baseReleaseTau_ = 0.3f;
@@ -65,6 +64,14 @@ private:
     // Extra release range at full program history, as a multiple of the base
     // tau: (ceiling / base) - 1. Multiplied by the squared, normalized history.
     float programExtra_ = 0.0f;
+    // Program history runs in double with an exponential (rather than bilinear)
+    // coefficient: the bilinear pole rounds to -1 in float for a multi-minute
+    // time constant, which would make the history a pure integrator that never
+    // discharges.
+    double historyState_ = 0.0;
+    double historyAttackAlpha_ = 0.0;
+    double historyReleaseAlpha_ = 0.0;
+    [[nodiscard]] float processHistory(float input) noexcept;
     float last_ = 0.0f;
 };
 

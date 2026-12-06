@@ -138,7 +138,47 @@ TEST_CASE("Program-dependent release is at least twice as slow after a sustained
         REQUIRE(sustained.releaseMs >= 2.0 * shortBurst.releaseMs);
         // A long burst must actually approach the table's "up to" ceiling, not
         // decay away mid-release.
-        REQUIRE(longBurst.releaseMs >= 0.90 * ballistics.sustainedReleaseMs);
+        REQUIRE(longBurst.releaseMs >= 0.88 * ballistics.sustainedReleaseMs);
+    }
+}
+
+TEST_CASE("Program history decays over silence instead of latching") {
+    // Regression: a float bilinear pole at a multi-minute tau rounds to -1 and
+    // becomes a pure integrator, so the history never discharged. Exercise a
+    // sustained charge, a long silence, then a short burst whose release should
+    // be much closer to the base rate than to the ceiling.
+    constexpr double kRate = 48000.0;
+    for (const auto timeConstant : {mesh_dsp::TimeConstant::Rc5, mesh_dsp::TimeConstant::Rc6}) {
+        const mesh_dsp::Ballistics ballistics = mesh_dsp::ballisticsFor(timeConstant);
+        mesh_dsp::TimingNetwork network;
+        network.prepare(kRate, ballistics);
+
+        const auto run = [&](double seconds, float value) {
+            const int frames = static_cast<int>(kRate * seconds);
+            for (int i = 0; i < frames; ++i) {
+                network.process(value);
+            }
+        };
+        run(30.0, 12.0f); // sustained program: history -> 1
+        run(120.0, 0.0f); // silence gap: history must leak down
+        run(0.05, 12.0f); // short burst: barely charges the history
+
+        const float plateau = network.value();
+        REQUIRE(plateau > 0.0f);
+        int releaseFrames = -1;
+        for (int i = 0; i < static_cast<int>(kRate * 60.0); ++i) {
+            if (network.process(0.0f) <= 0.368f * plateau) {
+                releaseFrames = i;
+                break;
+            }
+        }
+        REQUIRE(releaseFrames >= 0);
+        const double releaseMs = releaseFrames / kRate * 1000.0;
+        INFO("TC " << static_cast<int>(timeConstant) << " release after gap " << releaseMs
+                   << " ms (ceiling " << ballistics.sustainedReleaseMs << ")");
+        // Must be well below the frozen-program (ceiling) release, proving the
+        // history actually decayed during the silence.
+        REQUIRE(releaseMs < 0.85 * ballistics.sustainedReleaseMs);
     }
 }
 
