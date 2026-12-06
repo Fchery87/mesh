@@ -127,11 +127,18 @@ TEST_CASE("Program-dependent release is at least twice as slow after a sustained
 
         const Times shortBurst = measure(ballistics, 48000.0, 50.0, 12.0f);
         const Times sustained = measure(ballistics, 48000.0, 2000.0, 12.0f);
+        const Times longBurst = measure(ballistics, 48000.0, 30000.0, 12.0f);
         REQUIRE(shortBurst.valid);
         REQUIRE(sustained.valid);
+        REQUIRE(longBurst.valid);
         INFO("TC " << static_cast<int>(timeConstant) << " short " << shortBurst.releaseMs
-                   << " ms, sustained " << sustained.releaseMs << " ms");
+                   << " ms, sustained " << sustained.releaseMs << " ms, long "
+                   << longBurst.releaseMs << " ms (ceiling " << ballistics.sustainedReleaseMs
+                   << ")");
         REQUIRE(sustained.releaseMs >= 2.0 * shortBurst.releaseMs);
+        // A long burst must actually approach the table's "up to" ceiling, not
+        // decay away mid-release.
+        REQUIRE(longBurst.releaseMs >= 0.90 * ballistics.sustainedReleaseMs);
     }
 }
 

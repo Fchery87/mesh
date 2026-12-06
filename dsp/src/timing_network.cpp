@@ -112,12 +112,14 @@ void TimingNetwork::prepare(double sampleRate, const Ballistics& ballistics) noe
 
     programDependent_ = (maxReleaseTau_ > (baseReleaseTau_ * 1.05f));
     if (programDependent_) {
-        // The history capacitor charges over a fixed 2 s program time constant,
-        // and discharges over the row's ceiling so program history persists
-        // through the recovery it is lengthening.
+        // The history capacitor charges over a fixed 2 s program time constant
+        // and discharges ~10x slower than the ceiling so the program state
+        // persists through the multi-second release it is lengthening. This is
+        // what lets a long burst actually reach the "up to" ceiling instead of
+        // decaying away mid-release.
         const float historyAttackTau = kProgramHistoryTauMs * 1.0e-3f;
         setCoefficients(history_.attackA, history_.attackB, historyAttackTau, sampleRate_);
-        setCoefficients(history_.releaseA, history_.releaseB, maxReleaseTau_, sampleRate_);
+        setCoefficients(history_.releaseA, history_.releaseB, 30.0f * maxReleaseTau_, sampleRate_);
         // Full history reaches the row's "up to" ceiling; the release ratio is
         // 1 + programExtra * history^2 so a short burst contributes almost
         // nothing while a 2 s burst clears the spec's 2x minimum.

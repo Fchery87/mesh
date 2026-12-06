@@ -550,7 +550,7 @@ TEST_CASE("Internal loop stays bounded at 15 dB-class reduction") {
         peak = std::max(peak, std::fabs(value));
     }
     REQUIRE(peak < 4.0f);
-    REQUIRE(cell.gainReductionDb(0) > 4.0f);
+    REQUIRE(cell.gainReductionDb(0) > 10.0f);
 }
 
 TEST_CASE("Gain reduction decays to rest on silence and does not sleep") {
@@ -663,4 +663,59 @@ TEST_CASE("Color 100% does not cancel at extreme grid drive") {
         REQUIRE(std::isfinite(value));
     }
     REQUIRE(std::abs(left[0]) > 0.0f);
+}
+
+TEST_CASE("Internal feedback path stays finite under hostile input and recovers") {
+    mesh_dsp::EngineParams params = defaultParams();
+    mesh_dsp::VarMuCell cell;
+    cell.prepare(kRate, kBlock);
+    cell.setParams(params);
+    REQUIRE(cell.isInternalControl());
+
+    const float extremes[] = {
+        std::numeric_limits<float>::quiet_NaN(),
+        std::numeric_limits<float>::infinity(),
+        -std::numeric_limits<float>::infinity(),
+        1.0e38f,
+        std::numeric_limits<float>::max(),
+        1.0e-30f,
+        -1.0e-30f,
+    };
+    for (const float extreme : extremes) {
+        std::vector<float> left(kBlock, extreme);
+        std::vector<float> right(kBlock, -extreme);
+        mesh_dsp::GainCellBlock block{};
+        block.numSamples = kBlock;
+        block.audio[0] = left.data();
+        block.audio[1] = right.data();
+        cell.process(block);
+        for (const float value : left) {
+            REQUIRE(std::isfinite(value));
+        }
+        for (const float value : right) {
+            REQUIRE(std::isfinite(value));
+        }
+        REQUIRE(std::isfinite(cell.gainReductionDb(0)));
+        REQUIRE(std::isfinite(cell.controlVoltage()));
+    }
+
+    // Normal audio must recover cleanly after the poisoned blocks.
+    std::vector<float> left(kBlock);
+    std::vector<float> right(kBlock);
+    for (int i = 0; i < kBlock; ++i) {
+        const auto value =
+            static_cast<float>(0.5 * std::sin(2.0 * kPi * 1000.0 * static_cast<double>(i) / kRate));
+        left[static_cast<std::size_t>(i)] = value;
+        right[static_cast<std::size_t>(i)] = value;
+    }
+    mesh_dsp::GainCellBlock block{};
+    block.numSamples = kBlock;
+    block.audio[0] = left.data();
+    block.audio[1] = right.data();
+    cell.process(block);
+    for (const float value : left) {
+        REQUIRE(std::isfinite(value));
+    }
+    REQUIRE(std::isfinite(cell.gainReductionDb(0)));
+    REQUIRE(cell.gainReductionDb(0) > 0.0f);
 }

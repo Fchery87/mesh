@@ -10,26 +10,32 @@ namespace {
     return std::isfinite(value) ? value : fallback;
 }
 
-// Closed-loop attack trim. The timing network runs in the gain-reduction
-// domain, so for attacks of 0.4 ms and slower the measured 10-90% point already
-// matches the table with a ~6% trim for the feedback tap. Below 0.4 ms the
-// audio probe's rectified envelope and the sample grid dominate the loop, so
-// the trim grows toward the 0.1 ms endpoint. Values are log-interpolated
-// between the table's short endpoints; the audio end-to-end test verifies them.
-[[nodiscard]] float loopAttackTrim(float attackMs) noexcept {
-    constexpr float kSlow = 1.06f; // >= 0.4 ms
-    constexpr float kMid = 1.21f;  // 0.2 ms
-    constexpr float kFast = 1.40f; // 0.1 ms
-    const float a = std::max(attackMs, 0.1f);
-    if (a >= 0.4f) {
-        return kSlow;
+// Closed-loop attack scale. The feedback tap doubles the attack rate at the
+// linear operating point (Color 0, ADR 0003), so a base factor of ~2 maps the
+// RC tau onto the table. The peak detector's finite bandwidth adds a roughly
+// fixed lag, which is proportionally larger for the fastest rows; this curve
+// compensates that lag and is calibrated at the spec's 10 dB steady-GR point
+// with a 10 kHz probe (see tests/dsp/ballistics_tests.cpp). It is
+// depth-independent because the loop gain is fixed at the linear point.
+[[nodiscard]] float loopAttackScale(float attackMs) noexcept {
+    struct Point {
+        float ms;
+        float scale;
+    };
+    static constexpr Point kPoints[] = {
+        {0.1f, 2.73f}, {0.2f, 2.21f},  {0.4f, 1.91f},  {0.8f, 1.87f},
+        {4.5f, 1.80f}, {18.0f, 1.79f}, {36.0f, 1.79f},
+    };
+    constexpr int kCount = static_cast<int>(sizeof(kPoints) / sizeof(kPoints[0]));
+    const float a = std::clamp(attackMs, kPoints[0].ms, kPoints[kCount - 1].ms);
+    for (int i = 1; i < kCount; ++i) {
+        if (a <= kPoints[i].ms) {
+            const float t =
+                std::log(a / kPoints[i - 1].ms) / std::log(kPoints[i].ms / kPoints[i - 1].ms);
+            return kPoints[i - 1].scale + (t * (kPoints[i].scale - kPoints[i - 1].scale));
+        }
     }
-    const float low = (a >= 0.2f) ? 0.2f : 0.1f;
-    const float high = (a >= 0.2f) ? 0.4f : 0.2f;
-    const float t = std::log(a / low) / std::log(high / low);
-    const float atLow = (a >= 0.2f) ? kMid : kFast;
-    const float atHigh = (a >= 0.2f) ? kSlow : kMid;
-    return atLow + (t * (atHigh - atLow));
+    return kPoints[kCount - 1].scale;
 }
 
 } // namespace
@@ -54,13 +60,24 @@ void VarMuCell::updateDerived() noexcept {
     }
 
     // The timing network runs in the gain-reduction domain and its output is the
-    // cell's reported GR, so the table values map almost directly; the trim
-    // below covers the feedback tap and the sub-millisecond probe resolution.
-    // Release needs no trim (measured release matches the internal tau).
-    Ballistics ballistics = ballisticsFor(params_.channel[0].timeConstant,
-                                          params_.channel[0].attack, params_.channel[0].release);
-    ballistics.attackMs *= loopAttackTrim(ballistics.attackMs);
-    timing_.prepare(sampleRate(), ballistics);
+    // cell's reported GR. The feedback loop doubles the attack rate at the
+    // linear operating point (see the detector block), so the internal attack
+    // tau is scaled onto the table; release maps one-to-one.
+    const bool timingChanged = !timingReady_ || (sampleRate() != timingRate_) ||
+                               (params_.channel[0].timeConstant != timingTimeConstant_) ||
+                               (params_.channel[0].attack != timingAttack_) ||
+                               (params_.channel[0].release != timingRelease_);
+    if (timingChanged) {
+        Ballistics ballistics = ballisticsFor(
+            params_.channel[0].timeConstant, params_.channel[0].attack, params_.channel[0].release);
+        ballistics.attackMs *= loopAttackScale(ballistics.attackMs);
+        timing_.prepare(sampleRate(), ballistics);
+        timingReady_ = true;
+        timingRate_ = sampleRate();
+        timingTimeConstant_ = params_.channel[0].timeConstant;
+        timingAttack_ = params_.channel[0].attack;
+        timingRelease_ = params_.channel[0].release;
+    }
 
     for (int index = 0; index < kControlTableSize; ++index) {
         controlTable_[index] =
@@ -235,8 +252,14 @@ void VarMuCell::process(GainCellBlock& block) noexcept {
             // Time the gain reduction itself, not the control voltage: the
             // voltage->GR curve is nonlinear, so smoothing volts would stretch
             // the measured attack/release away from the target table.
-            const float targetGr = std::clamp(levelDb - thresholdDb_, 0.0f, 32.0f);
-            const float smoothedGr = timing_.process(targetGr);
+            const float openLoopGr = std::clamp(levelDb - thresholdDb_, 0.0f, 32.0f);
+            // The feedback tap solves dg/dt = (L - 2g)/tau at the linear
+            // operating point (Color 0, ADR 0003), so the loop runs twice as
+            // fast as the RC tau. The internal attack tau is therefore twice
+            // the table value and the measured 10-90% time is the table value,
+            // independent of static depth. Release has no such doubling (the
+            // target is zero), so its tau maps one-to-one.
+            const float smoothedGr = timing_.process(openLoopGr);
             controlVoltage_ = controlForReduction(smoothedGr);
         }
     }

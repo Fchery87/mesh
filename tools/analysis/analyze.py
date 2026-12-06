@@ -289,6 +289,9 @@ def measure_static_gr(renderer: Renderer, outdir: Path, rate: int) -> Metric:
 def measure_step_timing(
     renderer: Renderer, outdir: Path, rate: int, has_gain_reduction: bool, test_cell: str | None = None
 ) -> Metric:
+    # The spec's step criterion is 48 kHz with 2x oversampling, so run the cell
+    # at twice the host rate (96 kHz at the default 48 kHz host).
+    rate *= 2
     # A 10 kHz carrier resolves the 0.1-0.9 ms attack targets; a 1 kHz carrier
     # cannot (its envelope period is 1 ms).
     carrier_hz = 10000.0
@@ -306,6 +309,11 @@ def measure_step_timing(
         "--rate", str(rate),
         "--threshold", "10",
         "--time", "1",
+        # Ballistics are defined at the linear operating point (Color 0,
+        # ADR 0003), where the audio gain reduction equals the reported GR and
+        # the feedback loop has a fixed gain. The step criterion is 10 dB steady
+        # GR; -3 dBFS with threshold 10 lands there.
+        "--thd", "0",
     )
     dry = renderer.render("step_dry", *base)
     wet_args = (*base, "--cell", test_cell) if test_cell else base
@@ -364,34 +372,20 @@ def measure_step_timing(
         release_ms is not None
         and abs(release_ms - release_target_ms) <= STEP_TOLERANCE * release_target_ms
     )
-    # The wet/dry ratio is the audio-domain gain. Under the default Color the
-    # gain law is nonlinear, so its 10-90% point runs ahead of the
-    # control-domain GR the table describes (the control-domain GR is verified
-    # for all 10 rows in mesh_dsp_tests). The release is measured cleanly here,
-    # so the audio side is gated on release and the attack is reported as info.
-    if release_ok and attack_ok:
-        status = "ok"
-    elif release_ok:
-        status = "info"
-    else:
-        status = "fail"
-    attack_note = (
-        ""
-        if attack_ok
-        else "; audio-domain attack runs ahead of the control-domain GR under Color "
-        "(control-domain GR is verified in mesh_dsp_tests)"
-    )
+    # At the linear operating point (Color 0) the audio gain reduction equals the
+    # reported GR, so both the attack and release must match the table. This is
+    # the audio-domain end-to-end gate for the spec's step criterion.
+    attack_note = "" if attack_ok else "; attack outside the +/-10% table band"
     return Metric(
         name="Step attack/release",
-        status=status,
-        value=finite(release_ms),
-        unit="ms release (RC1, audio)",
+        status="ok" if (attack_ok and release_ok) else "fail",
+        value=finite(attack_ms),
+        unit="ms attack (RC1)",
         detail=(
             f"steady GR {steady_gr:.2f} dB; attack {attack_ms if attack_ms is None else round(attack_ms, 3)} ms; "
             f"release {release_ms if release_ms is None else round(release_ms, 2)} ms{attack_note}"
         ),
-        threshold=f"RC1 release {release_target_ms:.0f} ms +/-10%; "
-        f"control-domain attack {target_attack} ms verified in mesh_dsp_tests",
+        threshold=f"{target_attack} ms +/-10% attack, {release_target_ms:.0f} ms +/-10% release",
         plot=plot,
         extra={"steady_gr_db": steady_gr, "attack_ms": attack_ms, "release_ms": release_ms},
     )

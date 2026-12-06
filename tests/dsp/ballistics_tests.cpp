@@ -9,7 +9,7 @@
 
 namespace {
 
-constexpr int kRate = 192000;
+constexpr int kRate = 96000;
 constexpr int kBlock = 512;
 constexpr double kPi = 3.14159265358979323846;
 
@@ -17,7 +17,7 @@ mesh_dsp::EngineParams paramsFor(mesh_dsp::TimeConstant timeConstant, float atta
                                  float releaseNorm = 0.5f) {
     mesh_dsp::EngineParams params;
     params.global.calibrationDbfs = -18.0f;
-    params.global.thdColor = 1.0f;
+    params.global.thdColor = 0.0f;
     for (auto& channel : params.channel) {
         channel.bias = 5.0f;
         channel.threshold = 10.0f;
@@ -80,7 +80,7 @@ Measured measureBallistics(mesh_dsp::TimeConstant timeConstant, float attackNorm
     mesh_dsp::VarMuCell cell;
     cell.prepare(kRate, kBlock);
     cell.setParams(params);
-    const std::vector<float> reduction = renderReduction(cell, 0.0, -66.0, burstMs, totalMs);
+    const std::vector<float> reduction = renderReduction(cell, -3.0, -66.0, burstMs, totalMs);
 
     const int frames = static_cast<int>(reduction.size());
     const int burst = static_cast<int>(kRate * burstMs / 1000.0);
@@ -156,9 +156,10 @@ void checkRow(mesh_dsp::TimeConstant timeConstant, float attackNorm, float relea
     const mesh_dsp::Ballistics target =
         mesh_dsp::ballisticsFor(timeConstant, attackNorm, releaseNorm);
     const Measured measured = measureBallistics(timeConstant, attackNorm, releaseNorm, burstMs);
-    INFO("TC " << static_cast<int>(timeConstant) << " steady " << measured.steadyDb
-               << " dB, attack " << measured.attackMs << " ms (target " << target.attackMs
-               << "), release " << measured.releaseMs << " ms (target " << target.releaseMs << ")");
+    MESSAGE("TC " << static_cast<int>(timeConstant) << " steady " << measured.steadyDb
+                  << " dB, attack " << measured.attackMs << " ms (target " << target.attackMs
+                  << "), release " << measured.releaseMs << " ms (target " << target.releaseMs
+                  << ")");
     REQUIRE(measured.valid);
     CHECK(std::abs(measured.attackMs - target.attackMs) / target.attackMs <= 0.10);
     CHECK(std::abs(measured.releaseMs - target.releaseMs) / target.releaseMs <= 0.10);

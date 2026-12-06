@@ -74,6 +74,14 @@ private:
     int builtSeed_ = 0;
     bool built_ = false;
     bool internalControl_ = true;
+    // Timing state is only rebuilt when the ballistics inputs or rate change,
+    // so unrelated parameter edits do not reset the RC network (which would
+    // drop the control voltage and re-attack).
+    bool timingReady_ = false;
+    float timingRate_ = 0.0f;
+    TimeConstant timingTimeConstant_ = TimeConstant::Rc1;
+    float timingAttack_ = -1.0f;
+    float timingRelease_ = -1.0f;
 };
 
 } // namespace mesh_dsp

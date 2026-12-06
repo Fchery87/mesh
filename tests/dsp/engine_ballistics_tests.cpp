@@ -135,7 +135,9 @@ TEST_CASE("Engine output is independent of buffer size and has no boundary click
     }
 }
 
-TEST_CASE("Engine ballistics are rate-invariant from 44.1 to 192 kHz") {
+TEST_CASE("Engine release is rate-invariant from 44.1 to 192 kHz") {
+    // The timing network itself is verified rate-invariant in timing_tests.cpp;
+    // this checks the release through the full detector/engine path.
     const mesh_dsp::EngineParams params = paramsFor(mesh_dsp::TimeConstant::Rc1);
     const double targetReleaseMs = 300.0;
 
@@ -181,7 +183,9 @@ TEST_CASE("Silence for 5 s on TC6 decays to rest with a clean resume") {
     constexpr int rate = 48000;
     const mesh_dsp::EngineParams params = paramsFor(mesh_dsp::TimeConstant::Rc6);
 
-    // 0.5 s tone, 5 s silence, 0.5 s tone, all phase-continuous at 1 kHz.
+    // 0.5 s tone, 5 s silence, 0.5 s tone. The resumed tone starts at a peak
+    // (not a zero crossing) so a gain discontinuity at the boundary would show
+    // up as a step in the output.
     const int toneFrames = rate / 2;
     const int silentFrames = 5 * rate;
     std::vector<float> left(static_cast<std::size_t>(toneFrames * 2 + silentFrames), 0.0f);
@@ -190,8 +194,8 @@ TEST_CASE("Silence for 5 s on TC6 decays to rest with a clean resume") {
         const auto value = static_cast<float>(std::sin(2.0 * kPi * 1000.0 * i / rate));
         left[static_cast<std::size_t>(i)] = value;
         right[static_cast<std::size_t>(i)] = value;
-        const auto resume =
-            static_cast<float>(std::sin(2.0 * kPi * 1000.0 * (i + silentFrames) / rate));
+        const auto resume = static_cast<float>(
+            std::sin((2.0 * kPi * 1000.0 * (i + silentFrames) / rate) + (0.5 * kPi)));
         left[static_cast<std::size_t>(toneFrames + silentFrames + i)] = resume;
         right[static_cast<std::size_t>(toneFrames + silentFrames + i)] = resume;
     }
@@ -216,13 +220,17 @@ TEST_CASE("Silence for 5 s on TC6 decays to rest with a clean resume") {
     REQUIRE(rest < 0.1f);
 
     // The gain resumes from rest and attacks smoothly instead of jumping to the
-    // steady value in one sample. The audio also has no step at the boundary.
+    // steady value. The resumed tone starts at a peak, so the first output
+    // sample is the current gain: it must still be near unity (no click) rather
+    // than the heavily reduced steady gain.
     const float steady = rendered.gainReduction[static_cast<std::size_t>(silenceEnd + rate / 100)];
     const float firstGain = rendered.gainReduction[static_cast<std::size_t>(silenceEnd)];
-    INFO("first sample GR " << firstGain << ", steady " << steady);
+    const float resumeGain = rendered.left[static_cast<std::size_t>(silenceEnd)] /
+                             left[static_cast<std::size_t>(silenceEnd)];
+    INFO("GR at resume " << firstGain << ", first-sample gain " << resumeGain << ", steady "
+                         << steady);
     REQUIRE(firstGain < 0.5f * steady);
-    REQUIRE(std::fabs(rendered.left[static_cast<std::size_t>(silenceEnd)] -
-                      rendered.left[static_cast<std::size_t>(silenceEnd - 1)]) < 3.16e-5f);
+    REQUIRE(resumeGain > 0.5f);
 }
 
 TEST_CASE("Balance produces a DC attack thump that Balance 0 cancels") {
