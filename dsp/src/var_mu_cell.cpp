@@ -31,9 +31,19 @@ void VarMuCell::updateDerived() noexcept {
         biasGridVolts_[channel] = -params_.channel[channel].bias * kBiasVoltsPerStep;
     }
 
-    timing_.prepare(sampleRate(),
-                    ballisticsFor(params_.channel[0].timeConstant, params_.channel[0].attack,
-                                  params_.channel[0].release));
+    Ballistics ballistics = ballisticsFor(params_.channel[0].timeConstant,
+                                          params_.channel[0].attack, params_.channel[0].release);
+    // Closed-loop compensation. The detector taps the output, so the target GR
+    // falls as reduction is applied: the loop reaches the measured 10-90% point
+    // sooner than the open-loop CV step and releases later. These factors map
+    // the CV-domain table onto measured gain-reduction ballistics at the
+    // nominal operating point, verified by the end-to-end ballistics test.
+    ballistics.attackMs *= 2.4f;
+    ballistics.releaseMs *= 0.82f;
+    if (ballistics.sustainedReleaseMs > 0.0f) {
+        ballistics.sustainedReleaseMs *= 0.82f;
+    }
+    timing_.prepare(sampleRate(), ballistics);
 
     for (int index = 0; index < kControlTableSize; ++index) {
         controlTable_[index] =
@@ -205,9 +215,12 @@ void VarMuCell::process(GainCellBlock& block) noexcept {
             const float level = std::max(std::fabs(output[0]), std::fabs(output[1]));
             detectorState_ = std::max(level, detectorState_ * detectorCoefficient_);
             const float levelDb = 20.0f * std::log10(std::max(detectorState_, 1.0e-9f));
-            const float over = std::max(0.0f, levelDb - thresholdDb_);
-            const float target = controlForReduction(over);
-            controlVoltage_ = timing_.process(target);
+            // Time the gain reduction itself, not the control voltage: the
+            // voltage->GR curve is nonlinear, so smoothing volts would stretch
+            // the measured attack/release away from the target table.
+            const float targetGr = std::clamp(levelDb - thresholdDb_, 0.0f, 32.0f);
+            const float smoothedGr = timing_.process(targetGr);
+            controlVoltage_ = controlForReduction(smoothedGr);
         }
     }
 
