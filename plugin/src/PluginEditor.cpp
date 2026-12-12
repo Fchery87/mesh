@@ -66,17 +66,19 @@ public:
         juce::Path mark;
         const float left = bounds.getX() + 4.5f;
         const float right = bounds.getRight() - 4.5f;
-        const float top = bounds.getY() + 5.0f;
-        const float bottom = bounds.getBottom() - 5.0f;
+        const float top = bounds.getY() + 4.5f;
+        const float bottom = bounds.getBottom() - 4.5f;
         const float middle = bounds.getCentreX();
         mark.startNewSubPath(left, bottom);
         mark.lineTo(left, top);
-        mark.lineTo(middle, (top + bottom) * 0.5f);
+        mark.lineTo(middle, (top + bottom) * 0.48f);
         mark.lineTo(right, top);
         mark.lineTo(right, bottom);
         g.setColour(colour(accentBrass));
-        g.strokePath(mark, juce::PathStrokeType(1.7f, juce::PathStrokeType::curved,
+        g.strokePath(mark, juce::PathStrokeType(1.8f, juce::PathStrokeType::curved,
                                                 juce::PathStrokeType::rounded));
+        g.setColour(colour(accentOxideText));
+        g.fillEllipse(middle - 1.35f, bottom - 2.35f, 2.7f, 2.7f);
     }
 };
 

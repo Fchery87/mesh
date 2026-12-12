@@ -274,3 +274,32 @@ All factory presets load through `MeshAudioProcessor::loadPresetState()` so lock
 - `pluginval validate --strictness-level 10` passes with editor creation, resizing, rapid open/close during audio, and state recall enabled.
 - Standalone `Mesh.exe` launches cleanly on Windows x64, renders sharply at `75%`, `100%`, `125%`, `150%`, and `200%` scale with zero overlapping or clipped controls, and runs the 60 Hz rolling GR trace smoothly.
 - Live DAW smoke test verifies ergonomics, keyboard numeric entry, Level-Match trim, Drawer persistence, and multi-instance stability.
+
+## 11. Brand identity and Windows icon package
+
+Mesh ships a cohesive Precision Slate desktop, taskbar, titlebar, and brand asset package under `plugin/assets/`, generated reproducibly by `tools/assets/generate_brand_assets.py`.
+
+### Optical icon split
+
+- **Desktop / Explorer / Start master (`48–1024 px`):** `plugin/assets/svg/mesh-icon-master.svg` -> `plugin/assets/icons/mesh-icon-big.png` (`1024 x 1024`). Features the chamfered anodized slate tile, recessed rotary dial with 11 calibration ticks and a brushed brass sweep arc, architectural brass `M` monogram, and burnt-oxide operating-point dot.
+- **Taskbar / Titlebar optical master (`16–32 px`):** `plugin/assets/svg/mesh-icon-small.svg` -> `plugin/assets/icons/mesh-icon-small.png` (`64 x 64`). Omits fine dial ticks, widens stroke weight, and lightens the outer bevel rim (`#616A7A` -> `#353B45`) so the icon reads clearly on both Windows 11 dark and light taskbars.
+
+### Package inventory
+
+| Path | Purpose |
+|---|---|
+| `plugin/assets/svg/mesh-icon-master.svg` | 1024 x 1024 master desktop emblem vector |
+| `plugin/assets/svg/mesh-icon-small.svg` | 64 x 64 optically simplified taskbar/titlebar vector |
+| `plugin/assets/svg/mesh-icon-mono-{light,dark}.svg` | Monochrome vector marks for DAW tags, trays, and print |
+| `plugin/assets/svg/mesh-wordmark-{dark,light}.svg` | Horizontal lockups (`M` emblem + `MESH` + `VAR-MU LEVELER`) |
+| `plugin/assets/svg/mesh-banner.svg` | 1280 x 640 release/documentation banner |
+| `plugin/assets/icons/mesh.ico` | Multi-resolution Windows icon (`16, 24, 32, 48, 64, 128` 32-bit DIB + `256` PNG) |
+| `plugin/assets/icons/mesh-icon-{16..1024}.png` | Complete PNG export ladder (`mesh-icon-big.png` and `mesh-icon-small.png` wired to JUCE) |
+| `plugin/assets/icons/mesh-wordmark-{dark,light}.png` | Rasterized 2x horizontal lockups (`1520 x 360`) |
+| `plugin/assets/icons/mesh-banner.png` | Rasterized release banner (`1280 x 640`) |
+| `plugin/assets/brand-kit.html` | Self-contained visual QA sheet testing dark/light Windows 11 taskbars, titlebars, and desktop tiles |
+
+### JUCE 9 Windows embedding
+
+`plugin/CMakeLists.txt` passes `ICON_BIG` (`mesh-icon-big.png`) and `ICON_SMALL` (`mesh-icon-small.png`) to `juce_add_plugin(Mesh ...)`. JUCE's `juceaide winicon` compiles the Windows resource icon into `Mesh.exe` so Explorer, Desktop shortcuts, Taskbar, Alt-Tab, and the Standalone window titlebar pick up the native Mesh icon automatically.
+

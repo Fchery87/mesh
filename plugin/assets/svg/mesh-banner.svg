@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+  <defs>
+    <linearGradient id="bnBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#191c20" />
+      <stop offset="55%" stop-color="#141619" />
+      <stop offset="100%" stop-color="#101215" />
+    </linearGradient>
+    <linearGradient id="bnBrass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#efd29b" />
+      <stop offset="100%" stop-color="#c89b54" />
+    </linearGradient>
+    <linearGradient id="bnTile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#23272f" />
+      <stop offset="100%" stop-color="#131519" />
+    </linearGradient>
+    <linearGradient id="bnCurveFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#c89b54" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#c89b54" stop-opacity="0.0" />
+    </linearGradient>
+  </defs>
+
+  <rect width="1280" height="640" fill="url(#bnBg)" />
+
+  <!-- Subtle architectural calibration grid -->
+  <g stroke="#22262e" stroke-width="1">
+    <line x1="0" y1="128" x2="1280" y2="128" />
+    <line x1="0" y1="256" x2="1280" y2="256" />
+    <line x1="0" y1="384" x2="1280" y2="384" />
+    <line x1="0" y1="512" x2="1280" y2="512" />
+    <line x1="760" y1="0" x2="760" y2="640" />
+    <line x1="1020" y1="0" x2="1020" y2="640" />
+  </g>
+
+  <!-- Right-side 6386 variable-mu transfer curve & GR telemetry motif -->
+  <g transform="translate(780, 120)">
+    <rect x="0" y="0" width="420" height="400" rx="12" fill="#111316" stroke="#282d35" stroke-width="1.5" />
+    <text x="24" y="36" font-family="'JetBrains Mono', 'Consolas', monospace" font-size="12" letter-spacing="2.4" fill="#7c8390">6386 TRANSFER CURVE</text>
+    <text x="396" y="36" text-anchor="end" font-family="'JetBrains Mono', 'Consolas', monospace" font-size="12" letter-spacing="1.6" fill="#c89b54">FB · 2X OS</text>
+    <line x1="24" y1="54" x2="396" y2="54" stroke="#22262e" stroke-width="1" />
+
+    <!-- 1:1 linear reference -->
+    <line x1="44" y1="352" x2="376" y2="96" stroke="#2b303a" stroke-width="1.5" stroke-dasharray="6 6" />
+    <!-- Soft-knee variable-mu curve -->
+    <path d="M 44 352 C 130 286, 198 228, 250 198 C 296 172, 338 158, 376 148 L 376 352 Z" fill="url(#bnCurveFill)" />
+    <path d="M 44 352 C 130 286, 198 228, 250 198 C 296 172, 338 158, 376 148"
+          fill="none" stroke="#c89b54" stroke-width="3.5" stroke-linecap="round" />
+    <!-- Live operating point -->
+    <circle cx="242" cy="203" r="8" fill="#d88664" stroke="#111316" stroke-width="3" />
+    <text x="260" y="218" font-family="'JetBrains Mono', 'Consolas', monospace" font-size="11" fill="#e8a78c">-4.8 dB GR</text>
+
+    <!-- Bottom GR history strip inside panel -->
+    <line x1="24" y1="352" x2="396" y2="352" stroke="#262a33" stroke-width="1" />
+    <text x="24" y="380" font-family="'JetBrains Mono', 'Consolas', monospace" font-size="11" letter-spacing="1.4" fill="#676f7d">DRY-OS PHASE-SAFE · 0 VU = -18 dBFS</text>
+  </g>
+
+  <!-- Left-side Brand Emblem + Typography -->
+  <g transform="translate(88, 134)">
+    <rect x="0" y="0" width="136" height="136" rx="30" fill="url(#bnTile)" stroke="#444b59" stroke-width="3" />
+    <path d="M 34 100 L 34 36 L 68 71 L 102 36 L 102 100"
+          fill="none" stroke="url(#bnBrass)" stroke-width="12.5"
+          stroke-linecap="round" stroke-linejoin="round" />
+    <circle cx="68" cy="99" r="6" fill="#d88664" />
+
+    <text x="168" y="88" font-family="'Space Grotesk', 'Segoe UI', sans-serif" font-size="78" font-weight="700" letter-spacing="18" fill="#eef0f4">MESH</text>
+    <text x="172" y="124" font-family="'JetBrains Mono', 'Consolas', monospace" font-size="18" font-weight="600" letter-spacing="4.5" fill="#c89b54">VARIABLE-MU TUBE LEVELER</text>
+
+    <text x="0" y="216" font-family="'Space Grotesk', 'Segoe UI', sans-serif" font-size="24" font-weight="500" fill="#c5ccd6">Oversampled dual-triode compression with phase-safe</text>
+    <text x="0" y="250" font-family="'Space Grotesk', 'Segoe UI', sans-serif" font-size="24" font-weight="500" fill="#c5ccd6">parallel blend, sidechain shaping, and 60 Hz telemetry.</text>
+
+    <!-- Spec tags -->
+    <g transform="translate(0, 304)" font-family="'JetBrains Mono', 'Consolas', monospace" font-size="12.5" letter-spacing="1.4">
+      <rect x="0" y="0" width="142" height="34" rx="5" fill="#1a1d22" stroke="#2f343e" />
+      <text x="71" y="22" text-anchor="middle" fill="#e4e7ec">WINDOWS X64</text>
+
+      <rect x="156" y="0" width="174" height="34" rx="5" fill="#1a1d22" stroke="#2f343e" />
+      <text x="243" y="22" text-anchor="middle" fill="#e4e7ec">VST3 · STANDALONE</text>
+
+      <rect x="344" y="0" width="176" height="34" rx="5" fill="#1f1c16" stroke="#c89b54" stroke-opacity="0.6" />
+      <text x="432" y="22" text-anchor="middle" fill="#e7c68c">PRECISION SLATE</text>
+    </g>
+  </g>
+</svg>

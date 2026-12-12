@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Mesh — Precision Slate Brand &amp; Icon Package</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 36px 28px 64px;
+    background: #101215;
+    color: #e4e7ec;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 28px;
+  }
+  .wrap { width: 100%; max-width: 1120px; display: flex; flex-direction: column; gap: 26px; }
+  h1 { margin: 0; font-size: 20px; letter-spacing: 0.16em; text-transform: uppercase; color: #eef0f4; }
+  h2 {
+    margin: 0 0 14px;
+    font-family: 'Consolas', monospace;
+    font-size: 11px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: #8e95a0;
+  }
+  .sub { margin: 6px 0 0; font-family: 'Consolas', monospace; font-size: 12px; color: #7c8390; }
+  .card {
+    background: #17191c;
+    border: 1px solid #2a2e36;
+    border-radius: 10px;
+    padding: 20px 22px;
+  }
+  .hero-grid {
+    display: grid;
+    grid-template-columns: 280px 1fr;
+    gap: 24px;
+    align-items: center;
+  }
+  .icon-hero-box {
+    background: #121417;
+    border: 1px solid #262a31;
+    border-radius: 8px;
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+  .size-ladder {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 22px;
+  }
+  .size-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+  .size-item span {
+    font-family: 'Consolas', monospace;
+    font-size: 10.5px;
+    color: #8e95a0;
+  }
+  .sim-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+  /* Windows 11 Dark Taskbar Mock */
+  .taskbar {
+    height: 48px;
+    border-radius: 8px;
+    padding: 0 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+  }
+  .taskbar-dark {
+    background: #1c1d20;
+    border: 1px solid #2e3137;
+  }
+  .taskbar-light {
+    background: #e9edf2;
+    border: 1px solid #c9d0da;
+  }
+  .tb-app {
+    width: 38px;
+    height: 38px;
+    border-radius: 5px;
+    display: grid;
+    place-items: center;
+    position: relative;
+  }
+  .tb-app.active-dark { background: rgba(255,255,255,0.09); }
+  .tb-app.active-dark::after {
+    content: "";
+    position: absolute;
+    bottom: 2px;
+    width: 14px;
+    height: 3px;
+    border-radius: 2px;
+    background: #c89b54;
+  }
+  .tb-app.active-light { background: rgba(0,0,0,0.07); }
+  .tb-app.active-light::after {
+    content: "";
+    position: absolute;
+    bottom: 2px;
+    width: 14px;
+    height: 3px;
+    border-radius: 2px;
+    background: #2b5b84;
+  }
+  .tb-placeholder {
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+    opacity: 0.25;
+  }
+  .titlebar-mock {
+    height: 34px;
+    border-radius: 6px;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+  }
+  .titlebar-dark { background: #131518; border: 1px solid #2b2f37; color: #dce0e8; }
+  .titlebar-light { background: #f3f5f8; border: 1px solid #c8cfd8; color: #1b1e23; }
+  .desktop-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+  .desktop-tile {
+    padding: 20px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    gap: 24px;
+  }
+  .desktop-dark { background: linear-gradient(135deg, #1b2028, #12151a); border: 1px solid #2b303a; }
+  .desktop-light { background: linear-gradient(135deg, #dfe4ea, #cbd2dc); border: 1px solid #b8c1cd; color: #17191c; }
+  .shortcut {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    width: 78px;
+    text-align: center;
+    font-size: 11px;
+  }
+  .lockups {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+  .lockups img { width: 100%; height: auto; display: block; border-radius: 8px; }
+  .banner-img { width: 100%; height: auto; display: block; border-radius: 8px; border: 1px solid #2a2e36; }
+  .swatch-row {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 10px;
+  }
+  .swatch {
+    border-radius: 6px;
+    border: 1px solid #2e333c;
+    overflow: hidden;
+    background: #131518;
+  }
+  .swatch-chip { height: 42px; }
+  .swatch-meta {
+    padding: 8px 10px;
+    font-family: 'Consolas', monospace;
+    font-size: 10.5px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .swatch-meta span:last-child { color: #8e95a0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div>
+    <h1>Mesh · Precision Slate Design Package</h1>
+    <p class="sub">Desktop Icon (.ico) · Taskbar/Titlebar Optical Variants · Monochrome Marks · Wordmarks · Release Banner</p>
+  </div>
+
+  <!-- Master Icon + Optical Ladder -->
+  <div class="card">
+    <h2>01 · App Icon &amp; Optical Resolution Ladder</h2>
+    <div class="hero-grid">
+      <div class="icon-hero-box">
+        <img src="icons/mesh-icon-256.png" width="192" height="192" alt="Mesh 256px desktop icon" />
+        <span style="font-family:Consolas,monospace;font-size:11px;color:#8e95a0">mesh-icon-big.png (1024px master)</span>
+      </div>
+      <div>
+        <p style="margin:0 0 18px;font-size:13px;color:#b8c0cc;line-height:1.5">
+          <strong>Optical split:</strong> <code>16 / 24 / 32 px</code> frames use the bold simplified taskbar master (<code>mesh-icon-small.png</code>) for razor-sharp edge contrast; <code>48..1024 px</code> use the machined rotary-dial master (<code>mesh-icon-big.png</code>). All 7 Windows shell sizes pack into <code>mesh.ico</code> and embed directly into <code>Mesh.exe</code> via JUCE <code>ICON_BIG</code> / <code>ICON_SMALL</code>.
+        </p>
+        <div class="size-ladder">
+          <div class="size-item"><img src="icons/mesh-icon-128.png" width="96" height="96" alt="128px" /><span>128px</span></div>
+          <div class="size-item"><img src="icons/mesh-icon-64.png" width="64" height="64" alt="64px" /><span>64px</span></div>
+          <div class="size-item"><img src="icons/mesh-icon-48.png" width="48" height="48" alt="48px" /><span>48px</span></div>
+          <div class="size-item"><img src="icons/mesh-icon-32.png" width="32" height="32" alt="32px" /><span>32px (Small)</span></div>
+          <div class="size-item"><img src="icons/mesh-icon-24.png" width="24" height="24" alt="24px" /><span>24px (Small)</span></div>
+          <div class="size-item"><img src="icons/mesh-icon-16.png" width="16" height="16" alt="16px" /><span>16px (Small)</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Windows 11 Taskbar, Titlebar & Desktop Surface Tests -->
+  <div class="card">
+    <h2>02 · Windows 11 Taskbar, Titlebar &amp; Desktop Legibility Tests</h2>
+    <div class="sim-grid" style="margin-bottom:14px">
+      <div>
+        <div class="taskbar taskbar-dark">
+          <div class="tb-app"><div class="tb-placeholder" style="background:#7a8599"></div></div>
+          <div class="tb-app"><div class="tb-placeholder" style="background:#7a8599"></div></div>
+          <div class="tb-app active-dark"><img src="icons/mesh-icon-24.png" width="24" height="24" alt="Taskbar 24px dark" /></div>
+          <div class="tb-app"><div class="tb-placeholder" style="background:#7a8599"></div></div>
+        </div>
+        <div class="titlebar-mock titlebar-dark" style="margin-top:8px">
+          <span style="display:flex;align-items:center;gap:8px"><img src="icons/mesh-icon-16.png" width="16" height="16" alt="Titlebar 16px dark" /> Mesh</span>
+          <span style="opacity:0.5;letter-spacing:6px">— □ ×</span>
+        </div>
+      </div>
+      <div>
+        <div class="taskbar taskbar-light">
+          <div class="tb-app"><div class="tb-placeholder" style="background:#3a424e"></div></div>
+          <div class="tb-app"><div class="tb-placeholder" style="background:#3a424e"></div></div>
+          <div class="tb-app active-light"><img src="icons/mesh-icon-24.png" width="24" height="24" alt="Taskbar 24px light" /></div>
+          <div class="tb-app"><div class="tb-placeholder" style="background:#3a424e"></div></div>
+        </div>
+        <div class="titlebar-mock titlebar-light" style="margin-top:8px">
+          <span style="display:flex;align-items:center;gap:8px"><img src="icons/mesh-icon-16.png" width="16" height="16" alt="Titlebar 16px light" /> Mesh</span>
+          <span style="opacity:0.5;letter-spacing:6px">— □ ×</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="desktop-grid">
+      <div class="desktop-tile desktop-dark">
+        <div class="shortcut"><img src="icons/mesh-icon-48.png" width="48" height="48" alt="Desktop 48px" /><span>Mesh.exe</span></div>
+        <div class="shortcut"><img src="icons/mesh-icon-64.png" width="64" height="64" alt="Desktop 64px" /><span>Mesh (Large)</span></div>
+        <div class="shortcut"><img src="svg/mesh-icon-mono-light.svg" width="42" height="42" alt="Mono light" /><span>Mono Light</span></div>
+      </div>
+      <div class="desktop-tile desktop-light">
+        <div class="shortcut"><img src="icons/mesh-icon-48.png" width="48" height="48" alt="Desktop 48px light" /><span>Mesh.exe</span></div>
+        <div class="shortcut"><img src="icons/mesh-icon-64.png" width="64" height="64" alt="Desktop 64px light" /><span>Mesh (Large)</span></div>
+        <div class="shortcut"><img src="svg/mesh-icon-mono-dark.svg" width="42" height="42" alt="Mono dark" /><span>Mono Dark</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Wordmarks & Banner -->
+  <div class="card">
+    <h2>03 · Horizontal Wordmarks &amp; Release Banner</h2>
+    <div class="lockups" style="margin-bottom:16px">
+      <img src="icons/mesh-wordmark-dark.png" alt="Mesh dark wordmark" />
+      <img src="icons/mesh-wordmark-light.png" alt="Mesh light wordmark" />
+    </div>
+    <img class="banner-img" src="icons/mesh-banner.png" alt="Mesh Precision Slate banner" />
+  </div>
+
+  <!-- Precision Slate Core Palette -->
+  <div class="card">
+    <h2>04 · Precision Slate Core Brand Tokens</h2>
+    <div class="swatch-row">
+      <div class="swatch"><div class="swatch-chip" style="background:#17191c"></div><div class="swatch-meta"><span>Chassis Slate</span><span>#17191C</span></div></div>
+      <div class="swatch"><div class="swatch-chip" style="background:#242830"></div><div class="swatch-meta"><span>Machined Body</span><span>#242830</span></div></div>
+      <div class="swatch"><div class="swatch-chip" style="background:#c89b54"></div><div class="swatch-meta"><span>Brushed Brass</span><span>#C89B54</span></div></div>
+      <div class="swatch"><div class="swatch-chip" style="background:#b86b4b"></div><div class="swatch-meta"><span>Burnt Oxide</span><span>#B86B4B</span></div></div>
+      <div class="swatch"><div class="swatch-chip" style="background:#e4e7ec"></div><div class="swatch-meta"><span>Engraved Ink</span><span>#E4E7EC</span></div></div>
+      <div class="swatch"><div class="swatch-chip" style="background:#8e95a0"></div><div class="swatch-meta"><span>Legend Grey</span><span>#8E95A0</span></div></div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

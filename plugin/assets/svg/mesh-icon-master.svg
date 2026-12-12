@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <!-- Anodized graphite chassis surface -->
+    <linearGradient id="chassisFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#22262d" />
+      <stop offset="48%" stop-color="#17191c" />
+      <stop offset="100%" stop-color="#111316" />
+    </linearGradient>
+
+    <!-- Machined bevel rim (visible on both dark and light Windows backgrounds) -->
+    <linearGradient id="bevelStroke" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#4e5664" />
+      <stop offset="35%" stop-color="#323741" />
+      <stop offset="100%" stop-color="#23272f" />
+    </linearGradient>
+
+    <!-- Inner recessed instrument dial well -->
+    <linearGradient id="dialWell" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#101215" />
+      <stop offset="100%" stop-color="#181b20" />
+    </linearGradient>
+
+    <!-- Machined rotary cap subtle dome -->
+    <linearGradient id="capDome" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#272c35" />
+      <stop offset="100%" stop-color="#16191e" />
+    </linearGradient>
+
+    <!-- Brushed brass monogram finish -->
+    <linearGradient id="brassStroke" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#efd29b" />
+      <stop offset="52%" stop-color="#c89b54" />
+      <stop offset="100%" stop-color="#9c7538" />
+    </linearGradient>
+
+    <!-- Calibrated brass arc gradient -->
+    <linearGradient id="arcBrass" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#9e773a" stop-opacity="0.45" />
+      <stop offset="60%" stop-color="#c89b54" stop-opacity="0.9" />
+      <stop offset="100%" stop-color="#e7c68c" stop-opacity="1" />
+    </linearGradient>
+
+    <!-- Matte burnt oxide operating-point dot -->
+    <linearGradient id="oxideDot" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#d88664" />
+      <stop offset="100%" stop-color="#a85b3c" />
+    </linearGradient>
+
+    <filter id="tileShadow" x="-10%" y="-10%" width="120%" height="124%">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#000000" flood-opacity="0.48" />
+    </filter>
+    <filter id="markShadow" x="-12%" y="-12%" width="124%" height="128%">
+      <feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#000000" flood-opacity="0.55" />
+    </filter>
+  </defs>
+
+  <!-- Outer machined slate squircle tile -->
+  <rect x="48" y="48" width="928" height="928" rx="196" fill="url(#chassisFill)" filter="url(#tileShadow)" />
+  <!-- Crisp machined bevel border -->
+  <rect x="52" y="52" width="920" height="920" rx="192" fill="none" stroke="url(#bevelStroke)" stroke-width="8" />
+  <!-- Hairline inner chamfer -->
+  <rect x="74" y="74" width="876" height="876" rx="172" fill="none" stroke="#ffffff" stroke-opacity="0.045" stroke-width="2" />
+
+  <!-- Subtle corner calibration index screws (4 architectural alignment pips) -->
+  <g fill="#2b3038">
+    <circle cx="146" cy="146" r="10" />
+    <circle cx="878" cy="146" r="10" />
+    <circle cx="146" cy="878" r="10" />
+    <circle cx="878" cy="878" r="10" />
+  </g>
+  <g fill="#454c58" fill-opacity="0.55">
+    <circle cx="146" cy="144" r="4" />
+    <circle cx="878" cy="144" r="4" />
+    <circle cx="146" cy="876" r="4" />
+    <circle cx="878" cy="876" r="4" />
+  </g>
+
+  <!-- Recessed instrument dial ring -->
+  <circle cx="512" cy="512" r="356" fill="url(#dialWell)" stroke="#292e37" stroke-width="4" />
+
+  <!-- Radial rotary calibration ticks (-135 deg to +135 deg, 11 major ticks) -->
+  <g stroke="#3e4552" stroke-width="6" stroke-linecap="round">
+    <line x1="512" y1="184" x2="512" y2="210" transform="rotate(-135 512 512)" />
+    <line x1="512" y1="188" x2="512" y2="210" transform="rotate(-108 512 512)" />
+    <line x1="512" y1="188" x2="512" y2="210" transform="rotate(-81 512 512)" />
+    <line x1="512" y1="188" x2="512" y2="210" transform="rotate(-54 512 512)" />
+    <line x1="512" y1="188" x2="512" y2="210" transform="rotate(-27 512 512)" />
+    <line x1="512" y1="182" x2="512" y2="212" stroke="#576070" transform="rotate(0 512 512)" />
+    <line x1="512" y1="188" x2="512" y2="210" transform="rotate(27 512 512)" />
+    <line x1="512" y1="188" x2="512" y2="210" transform="rotate(54 512 512)" />
+    <line x1="512" y1="188" x2="512" y2="210" transform="rotate(81 512 512)" />
+    <line x1="512" y1="188" x2="512" y2="210" transform="rotate(108 512 512)" />
+    <line x1="512" y1="184" x2="512" y2="210" transform="rotate(135 512 512)" />
+  </g>
+
+  <!-- Rotary scale track (-135 deg to +135 deg, r=298) -->
+  <path d="M 301.3 722.7 A 298 298 0 1 1 722.7 722.7"
+        fill="none" stroke="#242830" stroke-width="14" stroke-linecap="round" />
+
+  <!-- Calibrated brushed brass active sweep (-135 deg to +27 deg = 162 deg clockwise) -->
+  <path d="M 301.3 722.7 A 298 298 0 0 1 647.3 246.5"
+        fill="none" stroke="url(#arcBrass)" stroke-width="14" stroke-linecap="round" />
+
+  <!-- Machined center knob cap housing the M monogram -->
+  <circle cx="512" cy="512" r="254" fill="url(#capDome)" stroke="#383e49" stroke-width="4" />
+  <circle cx="512" cy="512" r="242" fill="none" stroke="#ffffff" stroke-opacity="0.05" stroke-width="2" />
+
+  <!-- Architectural M Monogram (matches Precision Slate LogoMark geometry) -->
+  <g filter="url(#markShadow)">
+    <path d="M 358 654 L 358 368 L 512 522 L 666 368 L 666 654"
+          fill="none" stroke="url(#brassStroke)" stroke-width="58"
+          stroke-linecap="round" stroke-linejoin="round" />
+  </g>
+
+  <!-- Burnt-oxide operating-point dot (6386 transfer curve / GR signature) -->
+  <circle cx="512" cy="642" r="26" fill="url(#oxideDot)" stroke="#181b20" stroke-width="6" />
+</svg>

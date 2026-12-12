@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="180" viewBox="0 0 760 180">
+  <defs>
+    <linearGradient id="wdTile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#23272f" />
+      <stop offset="100%" stop-color="#14161a" />
+    </linearGradient>
+    <linearGradient id="wdBrass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#efd29b" />
+      <stop offset="100%" stop-color="#c89b54" />
+    </linearGradient>
+  </defs>
+  <rect width="760" height="180" rx="14" fill="#131518" stroke="#2a2e36" stroke-width="2" />
+
+  <!-- Emblem -->
+  <rect x="34" y="34" width="112" height="112" rx="24" fill="url(#wdTile)" stroke="#3e4552" stroke-width="3" />
+  <path d="M 62 117 L 62 63 L 90 92 L 118 63 L 118 117"
+        fill="none" stroke="url(#wdBrass)" stroke-width="11"
+        stroke-linecap="round" stroke-linejoin="round" />
+  <circle cx="90" cy="116" r="5.5" fill="#c77250" />
+
+  <!-- Wordmark -->
+  <text x="176" y="106" font-family="'Space Grotesk', 'Segoe UI', sans-serif" font-size="56" font-weight="700" letter-spacing="14" fill="#eef0f4">MESH</text>
+  <line x1="428" y1="54" x2="428" y2="126" stroke="#2d323b" stroke-width="2" />
+  <text x="454" y="84" font-family="'JetBrains Mono', 'Consolas', monospace" font-size="18" font-weight="600" letter-spacing="4" fill="#c89b54">VAR-MU LEVELER</text>
+  <text x="454" y="114" font-family="'JetBrains Mono', 'Consolas', monospace" font-size="14" letter-spacing="2.2" fill="#7c8390">PRECISION SLATE · V1</text>
+</svg>

@@ -59,6 +59,8 @@ juce_add_plugin(Mesh
     PLUGIN_MANUFACTURER_CODE Mesh
     PLUGIN_CODE Msh1
     PRODUCT_NAME "Mesh"
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/mesh-icon-big.png"
+    ICON_SMALL "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/mesh-icon-small.png"
     FORMATS VST3 Standalone
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
