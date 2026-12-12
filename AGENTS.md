@@ -16,11 +16,11 @@ Mesh is a low-CPU, DAW-agnostic VST3 variable-mu tube leveler for personal studi
 
 ## Map
 
-The scaffold landed in Ticket 01: `dsp/`, `tests/`, and `tools/analysis/` exist and build. `plugin/` arrives with the JUCE shell ticket.
+The scaffold landed in Ticket 01 and the JUCE shell in Ticket 07: `dsp/`, `plugin/`, `tests/`, and `tools/analysis/` exist and build.
 
 - `dsp/`: standalone C++20 DSP library (`mesh_dsp`), including the `IGainCell` interface, variable-mu engine, the Off/2x/4x/8x minimum-phase/linear-phase oversampler, the transformer/output tone chain, and the stereo/M-S + sidechain routing layer.
-- `plugin/`: JUCE 9 VST3 and Standalone wrapper, parameter tree, state serialization, and HiDPI vector UI.
-- `tests/`: C++ unit tests (`mesh_dsp_tests`), headless render CLI (`mesh_render`), and the JUCE-free guard.
+- `plugin/`: JUCE 9 VST3 and Standalone wrapper (`mesh_plugin_core`), parameter tree, versioned state/presets/A-B/Undo, PreSonus GR extension, and (ticket 08) the HiDPI vector UI.
+- `tests/`: C++ unit tests (`mesh_dsp_tests`), headless render CLI (`mesh_render`), headless JUCE processor suite (`mesh_plugin_tests`), and the JUCE-free guard.
 - `third_party/doctest/`: vendored MIT single-header test framework (pinned `v2.5.3`).
 - `tools/analysis/`: `uv`-managed Python scripts that plot GR curves, step responses, frequency response, THD, aliasing, and phase/null checks.
 - `docs/specs/`: feature specifications (source of truth for "done").
@@ -45,12 +45,13 @@ Note: `cmake`, `ninja`, `cl`, and `clang-format` live inside Visual Studio 2022 
 | Build (debug) | `scripts\cmake-vs.cmd --build --preset debug` (verified) |
 | Build (release) | `scripts\cmake-vs.cmd --build --preset release` (verified) |
 | Configure + build + test | `scripts\cmake-vs.cmd --workflow --preset release` (verified; also `debug`) |
-| Test (all) | `scripts\ctest-vs.cmd --preset debug` (verified; 103 C++ cases and 15/15 tests pass in debug and release, including the Python analysis and full-report gates) |
-| Test (one) | `scripts\ctest-vs.cmd --preset release -R mesh_dsp_tests` (verified) |
+| Test (all) | `scripts\ctest-vs.cmd --preset debug` (verified; 103 DSP cases plus 10 JUCE processor cases, 16/16 CTest tests in debug and release, including the Python analysis and full-report gates) |
+| Test (one) | `scripts\ctest-vs.cmd --preset release -R mesh_dsp_tests` (verified; also `-R mesh_plugin_tests`) |
+| Plugin build outputs | `build\<preset>\plugin\Mesh_artefacts\<config>\VST3\Mesh.vst3` and `...\Standalone\Mesh.exe` (verified; JUCE is fetched into `build/<preset>/_deps`) |
 | Python tests | `uv run --project tools/analysis --locked --group dev pytest -q tools/analysis/tests` (verified; 8 passed, 2 skipped without a renderer) |
 | Analysis suite | `uv run --project tools/analysis --locked python tools/analysis/analyze.py --outdir build/analysis` (verified; writes `report.md`, `report.json`, 7 PNGs) |
 | Run the render CLI | `build\release\tests\mesh_render.exe --signal sine --out build\sine.wav` (verified) |
-| Format | `& 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\Llvm\x64\bin\clang-format.exe' -i dsp/include/mesh_dsp/*.h dsp/src/*.cpp tests/dsp/*.cpp tests/render/*.h tests/render/*.cpp` (verified) |
+| Format | `& 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\Llvm\x64\bin\clang-format.exe' -i dsp/include/mesh_dsp/*.h dsp/src/*.cpp plugin/src/*.h plugin/src/*.cpp tests/dsp/*.cpp tests/render/*.h tests/render/*.cpp tests/plugin/*.cpp` (verified) |
 | Lint / type check | Handled by the build: MSVC `/W4 /WX /permissive- /fp:precise` C++20 |
 
 ## Conventions
@@ -99,3 +100,5 @@ Never do these without a human's explicit yes:
 
 - Invoke CMake, Ninja, `cl.exe`, and `clang-format` via VS 2022 Build Tools (`vcvars64.bat` or full paths), because none of them are on the default Windows `PATH`. (2026-12-05)
 - Use `uv` (CPython 3.11.15) instead of `py` or `python`, because `py` reports no system Python installed on this machine. (2026-12-05)
+- The first `plugin/` configure downloads JUCE into `build/<preset>/_deps/` (network required); keep `build/` out of git and reuse the fetched tree. (2026-12-11)
+- Compile JUCE-facing targets with `/WX-` (warnings visible, not fatal), because `mesh_dsp`'s `/W4 /WX` propagates into external JUCE headers. (2026-12-11)

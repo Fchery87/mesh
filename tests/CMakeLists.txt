@@ -123,3 +123,28 @@ if(MESH_UV_EXECUTABLE)
 else()
     message(STATUS "uv not found; skipping mesh_analysis_unit CTest")
 endif()
+
+# Headless JUCE AudioProcessor tests (no GUI) against the shared plugin core.
+if(TARGET juce::juce_audio_utils)
+    juce_add_console_app(mesh_plugin_tests PRODUCT_NAME "mesh_plugin_tests")
+    target_sources(mesh_plugin_tests PRIVATE
+        plugin/main.cpp
+        plugin/plugin_tests.cpp
+    )
+    target_compile_definitions(mesh_plugin_tests PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+    )
+    if(MSVC)
+        target_compile_options(mesh_plugin_tests PRIVATE /WX-)
+    endif()
+    target_link_libraries(mesh_plugin_tests PRIVATE
+        mesh_plugin_core
+        mesh_doctest
+        juce::juce_audio_utils
+        juce::juce_gui_extra
+    )
+    add_test(NAME mesh_plugin_tests COMMAND mesh_plugin_tests)
+else()
+    message(STATUS "JUCE target unavailable; skipping mesh_plugin_tests")
+endif()

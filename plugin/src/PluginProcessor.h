@@ -1,0 +1,100 @@
+#pragma once
+
+#include <atomic>
+#include <memory>
+
+#include <juce_audio_processors/juce_audio_processors.h>
+
+#include "ParameterLayout.h"
+#include "mesh_dsp/mesh_engine.h"
+#include "mesh_dsp/var_mu_cell.h"
+
+class MeshAudioProcessor final : public juce::AudioProcessor,
+                                 private juce::AsyncUpdater,
+                                 private juce::ValueTree::Listener,
+                                 private juce::AudioProcessorValueTreeState::Listener {
+public:
+    MeshAudioProcessor();
+    ~MeshAudioProcessor() override;
+
+    void prepareToPlay(double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override {}
+    bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
+    void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override;
+
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    bool hasEditor() const override { return false; }
+
+    const juce::String getName() const override { return "Mesh"; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    double getTailLengthSeconds() const override { return 0.0; }
+
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram(int) override {}
+    const juce::String getProgramName(int) override { return {}; }
+    void changeProgramName(int, const juce::String&) override {}
+
+    void getStateInformation(juce::MemoryBlock& destinationData) override;
+    void setStateInformation(const void* data, int sizeInBytes) override;
+    void setNonRealtime(bool isNonRealtime) noexcept override;
+    juce::AudioProcessorParameter* getBypassParameter() const override;
+    juce::VST3ClientExtensions* getVST3ClientExtensions() override;
+
+    // Test/UI seams.
+    juce::AudioProcessorValueTreeState& valueTreeState() noexcept { return apvts_; }
+    [[nodiscard]] float gainReductionDb() const noexcept { return gainReductionDb_.load(); }
+    [[nodiscard]] juce::UndoManager& undoManager() noexcept { return undoManager_; }
+    void copyAtoB();
+    void toggleAB();
+    [[nodiscard]] juce::ValueTree currentStateTree();
+    bool loadPresetState(const juce::ValueTree& preset);
+    void resetToDefaults();
+    [[nodiscard]] int expectedLatencySamples() const noexcept;
+    // Message thread: enable/clear the BS.1770 meters used by Level-Match.
+    void setLevelMatchMetering(bool enabled) { engine_.setMetering(enabled); }
+    void resetLevelMatchMetering() { engine_.resetLevelMatch(); }
+    void applyLevelMatch();
+    // Test seam: run a pending AsyncUpdater on the calling (message) thread.
+    void flushAsyncUpdates() {
+        handleUpdateNowIfNeeded();
+        updateLatency();
+    }
+
+private:
+    void handleAsyncUpdate() override;
+    void valueTreePropertyChanged(juce::ValueTree& tree, const juce::Identifier& property) override;
+    void valueTreeRedirected(juce::ValueTree& tree) override;
+    void parameterChanged(const juce::String& parameterID, float newValue) override;
+
+    [[nodiscard]] mesh_dsp::EngineParams buildEngineParams() const;
+    void applyEngineParams();
+    void updateLatency();
+    void initialiseSlots();
+    void setParameterValue(const char* id, float value);
+    [[nodiscard]] float rawValue(const char* id) const;
+    [[nodiscard]] int rawChoice(const char* id) const;
+    [[nodiscard]] bool rawBool(const char* id) const;
+
+    juce::UndoManager undoManager_;
+    juce::AudioProcessorValueTreeState apvts_;
+    juce::StringArray watchedParameterIds_;
+    mesh_dsp::MeshEngine engine_{};
+    mesh_dsp::VarMuCell cell_{};
+    mesh_dsp::EngineParams activeParams_{};
+    std::atomic<bool> paramsDirty_{true};
+    std::atomic<bool> nonRealtime_{false};
+    std::atomic<float> gainReductionDb_{0.0f};
+    double sampleRate_ = 48000.0;
+    int blockSize_ = 512;
+    bool prepared_ = false;
+    juce::ValueTree slotA_{};
+    juce::ValueTree slotB_{};
+    bool activeSlotB_ = false;
+
+    struct Vst3Extensions;
+    std::unique_ptr<Vst3Extensions> vst3Extensions_;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MeshAudioProcessor)
+};

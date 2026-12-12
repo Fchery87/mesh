@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.31)
 
-project(mesh VERSION 0.1.0 LANGUAGES CXX)
+project(mesh VERSION 0.1.0 LANGUAGES C CXX)
 
 # Mesh targets Windows x64 only; the DSP core stays portable, but the build,
 # test and analysis rig are pinned to MSVC (VS 2022 Build Tools).
@@ -59,4 +59,5 @@ target_compile_definitions(mesh_build_flags INTERFACE
 enable_testing()
 
 add_subdirectory(dsp)
+add_subdirectory(plugin)
 add_subdirectory(tests)

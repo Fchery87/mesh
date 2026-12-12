@@ -58,9 +58,6 @@ void MeshEngine::prepareChain() noexcept {
     outputStage_.prepare(runRate);
     outputStage_.setAdaa(params_.config.outputAdaa);
     outputTransformer_.prepare(runRate, 2.0f, 0.9f);
-    sidechainOversampler_.prepare(sampleRate_, maxBlockSize_,
-                                  static_cast<OversamplingFactor>(factor),
-                                  params_.config.phaseMode);
     mixGain_.prepare(sampleRate_ * static_cast<double>(factor), 0.005);
     mixGain_.reset(std::clamp(params_.global.mix, 0.0f, 1.0f));
     chainActive_ = params_.global.toneChain && (params_.global.thdColor > 0.0f);
@@ -104,6 +101,8 @@ void MeshEngine::prepare(double sampleRate, int maxBlockSize) {
             const auto phase = (phaseIndex == 0) ? PhaseMode::MinimumPhase : PhaseMode::LinearPhase;
             oversamplers_[(factorIndex * 2) + phaseIndex].prepare(sampleRate_, blockCapacity,
                                                                   factor, phase);
+            sidechainOversamplers_[(factorIndex * 2) + phaseIndex].prepare(
+                sampleRate_, blockCapacity, factor, phase);
         }
     }
 
@@ -129,6 +128,9 @@ void MeshEngine::reset() noexcept {
     outputStage_.reset();
     outputTransformer_.reset();
     for (Oversampler& oversampler : oversamplers_) {
+        oversampler.reset();
+    }
+    for (Oversampler& oversampler : sidechainOversamplers_) {
         oversampler.reset();
     }
     for (int ch = 0; ch < kMaxChannels; ++ch) {
@@ -328,8 +330,8 @@ void MeshEngine::processWet(float* const* channels, int activeChannels, int offs
                     ((externalChannels >= 2) && (externalSidechain[1] != nullptr))
                         ? (externalSidechain[1] + offset)
                         : (externalSidechain[0] + offset)};
-                float* const* externalOs =
-                    sidechainOversampler_.upsample(external, kMaxChannels, numSamples);
+                float* const* externalOs = sidechainOversamplers_[activeConfig_].upsample(
+                    external, kMaxChannels, numSamples);
                 for (int ch = 0; ch < kMaxChannels; ++ch) {
                     sanitizeBuffer(externalOs[ch], osSamples);
                 }

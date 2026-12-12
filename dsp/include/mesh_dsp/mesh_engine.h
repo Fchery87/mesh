@@ -44,6 +44,9 @@ public:
     [[nodiscard]] int maxBlockSize() const noexcept { return maxBlockSize_; }
     [[nodiscard]] bool isPrepared() const noexcept { return prepared_; }
     [[nodiscard]] int latencySamples() const noexcept { return latency_; }
+    [[nodiscard]] int latencyForConfig(OversamplingFactor factor, PhaseMode phase) const noexcept {
+        return oversamplers_[configIndex(factor, phase)].latencySamples();
+    }
     [[nodiscard]] bool isAtRest() const noexcept;
     [[nodiscard]] OversamplingFactor oversamplingFactor() const noexcept {
         return params_.config.liveOversampling;
@@ -51,9 +54,10 @@ public:
     [[nodiscard]] PhaseMode phaseMode() const noexcept { return params_.config.phaseMode; }
 
     [[nodiscard]] const EngineParams& params() const noexcept { return params_; }
-    // Message thread only: selects the pre-built oversampler and re-prepares
-    // the cell for the new rate. Latency updates off the audio thread. A live
-    // configuration change crossfades the output over ~10 ms.
+    // Allocation-free; safe to call at a block boundary on the audio thread.
+    // Selects a pre-built oversampler and re-prepares the cell for the new rate,
+    // so latency must be re-queried off the audio thread. A live configuration
+    // change crossfades the output over ~10 ms.
     void setParams(const EngineParams& params) noexcept;
 
     // Audio thread. `channels` holds 1 (mono) or 2 (stereo) pointers of
@@ -112,7 +116,7 @@ private:
     std::vector<float> bypassDelay_[kMaxChannels]{};
 
     Oversampler oversamplers_[kConfigCount]{};
-    Oversampler sidechainOversampler_{};
+    Oversampler sidechainOversamplers_[kConfigCount]{};
     Transformer inputTransformer_{};
     Transformer outputTransformer_{};
     TubeOutputStage outputStage_{};
