@@ -2,6 +2,8 @@
 
 Read this first. It is the source of truth for how to work in this repo. Keep it under about 250 lines; link to `docs/` for anything longer.
 
+Use the nearest AGENTS.md for local conventions. Root boundaries apply throughout the repo.
+
 ## What this is
 
 Mesh is a low-CPU, DAW-agnostic VST3 variable-mu tube leveler for personal studio use on Windows x64, modeled on the Fairchild 670 and UnFairchild 670M architecture with modern studio tools. What matters most right now is building a mathematically sound, phase-safe C++20 DSP core verified by automated measurements before polishing the JUCE 9 UI.
@@ -27,9 +29,19 @@ The scaffold landed in Ticket 01 and the JUCE shell in Ticket 07: `dsp/`, `plugi
 - `docs/decisions/`: Architecture Decision Records (ADRs).
 - `docs/tickets/`: vertical implementation tickets.
 
+## Architecture and data
+
+- **Layers** — The JUCE processor reads host parameters and drives the standalone engine. Audio processing stays in the DSP library.
+- **Data shapes** — `dsp/include/mesh_dsp/params.h` defines ChannelParams, GlobalParams, EngineConfig and EngineParams. Host controls live in `plugin/src/ParameterLayout.cpp`.
+- **State changes** — `plugin/src/PluginProcessor.cpp` writes and checks stateVersion 1. Cover saved-state compatibility before changing parameter IDs or the version.
+- **Units** — Input and output gains use dB. Threshold and bias use a 0–10 scale. Audio buffers are planar.
+- **Example to copy** — Follow a gain control from ParameterLayout through the processor's engine_.setParams call to `dsp/include/mesh_dsp/mesh_engine.h`. Exercise host behavior in `tests/plugin/plugin_tests.cpp`.
+
 ## Commands
 
-Every command here was run and works. `scripts\cmake-vs.cmd` and `scripts\ctest-vs.cmd` locate VS 2022 Build Tools, call `vcvars64.bat`, and then run CMake/CTest, so no separate shell setup is needed.
+2026-12-11 spot check. Release mesh_dsp_tests passed on an isolated rerun. The first run passed 102 of 103 cases because the CPU benchmark measured 1.02671% against a 1% limit. Other verification notes below reflect earlier runs.
+
+`scripts\cmake-vs.cmd` and `scripts\ctest-vs.cmd` locate VS 2022 Build Tools, call `vcvars64.bat`, and then run CMake/CTest, so no separate shell setup is needed.
 
 Note: `cmake`, `ninja`, `cl`, and `clang-format` live inside Visual Studio 2022 Build Tools and are not on default `PATH`. Initialize `vcvars64.bat` or call the full paths below.
 
@@ -45,11 +57,12 @@ Note: `cmake`, `ninja`, `cl`, and `clang-format` live inside Visual Studio 2022 
 | Build (debug) | `scripts\cmake-vs.cmd --build --preset debug` (verified) |
 | Build (release) | `scripts\cmake-vs.cmd --build --preset release` (verified) |
 | Configure + build + test | `scripts\cmake-vs.cmd --workflow --preset release` (verified; also `debug`) |
-| Test (all) | `scripts\ctest-vs.cmd --preset debug` (verified; 103 DSP cases plus 10 JUCE processor cases, 16/16 CTest tests in debug and release, including the Python analysis and full-report gates) |
-| Test (one) | `scripts\ctest-vs.cmd --preset release -R mesh_dsp_tests` (verified; also `-R mesh_plugin_tests`) |
+| Test (all) | `scripts\ctest-vs.cmd --preset debug` (verified; 103 DSP cases, 20 JUCE processor cases, 17/17 CTest tests in debug and release, including pluginval, the Python analysis and full-report gates) |
+| Test (one) | `scripts\ctest-vs.cmd --preset release -R mesh_dsp_tests` (see CPU benchmark note above, also supports `-R mesh_plugin_tests` and `-R mesh_pluginval`) |
 | Plugin build outputs | `build\<preset>\plugin\Mesh_artefacts\<config>\VST3\Mesh.vst3` and `...\Standalone\Mesh.exe` (verified; JUCE is fetched into `build/<preset>/_deps`) |
+| Validate VST3 (pluginval) | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run-pluginval.ps1 -Configuration release` (verified; pluginval v1.0.4 pinned with SHA-256, strictness 10, 44.1-192 kHz, buffers 1-4096) |
 | Python tests | `uv run --project tools/analysis --locked --group dev pytest -q tools/analysis/tests` (verified; 8 passed, 2 skipped without a renderer) |
-| Analysis suite | `uv run --project tools/analysis --locked python tools/analysis/analyze.py --outdir build/analysis` (verified; writes `report.md`, `report.json`, 7 PNGs) |
+| Analysis suite | `uv run --project tools/analysis --locked python tools/analysis/analyze.py --outdir build/analysis` (verified; writes `build/analysis/report.md`, `build/analysis/report.json`, 7 PNGs) |
 | Run the render CLI | `build\release\tests\mesh_render.exe --signal sine --out build\sine.wav` (verified) |
 | Format | `& 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\Llvm\x64\bin\clang-format.exe' -i dsp/include/mesh_dsp/*.h dsp/src/*.cpp plugin/src/*.h plugin/src/*.cpp tests/dsp/*.cpp tests/render/*.h tests/render/*.cpp tests/plugin/*.cpp` (verified) |
 | Lint / type check | Handled by the build: MSVC `/W4 /WX /permissive- /fp:precise` C++20 |
@@ -86,6 +99,8 @@ Never do these without a human's explicit yes:
 
 ## Shipwright settings
 
+Use Shipwright for this project. For work involving data or several tickets, run `design-solution` after `write-spec` and before `cut-tickets`. Record the design in the spec. For changes to permissions, money, personal data, storage, public interfaces or security, get approval on a short plan before implementation and include `security-pass` in review.
+
 - Specs live in: `docs/specs/`
 - Tickets live in: `docs/tickets/`
 - Decisions live in: `docs/decisions/`
@@ -98,7 +113,9 @@ Never do these without a human's explicit yes:
 
 ## Lessons
 
-- Invoke CMake, Ninja, `cl.exe`, and `clang-format` via VS 2022 Build Tools (`vcvars64.bat` or full paths), because none of them are on the default Windows `PATH`. (2026-12-05)
-- Use `uv` (CPython 3.11.15) instead of `py` or `python`, because `py` reports no system Python installed on this machine. (2026-12-05)
-- The first `plugin/` configure downloads JUCE into `build/<preset>/_deps/` (network required); keep `build/` out of git and reuse the fetched tree. (2026-12-11)
-- Compile JUCE-facing targets with `/WX-` (warnings visible, not fatal), because `mesh_dsp`'s `/W4 /WX` propagates into external JUCE headers. (2026-12-11)
+- Invoke CMake, Ninja, `cl.exe`, and `clang-format` via VS 2022 Build Tools (`vcvars64.bat` or full paths), because none of them are on the default Windows `PATH`. (2026-12-05, scope: repo, review: 2027-06-11)
+- Use `uv` (CPython 3.11.15) instead of `py` or `python`, because `py` reports no system Python installed on this machine. (2026-12-05, scope: repo, review: 2027-06-11)
+- The first `plugin/` configure downloads JUCE into `build/<preset>/_deps/` (network required); keep `build/` out of git and reuse the fetched tree. (2026-12-11, scope: repo, review: 2027-06-11)
+- Compile JUCE-facing targets with `/WX-` (warnings visible, not fatal), because `mesh_dsp`'s `/W4 /WX` propagates into external JUCE headers. (2026-12-11, scope: repo, review: 2027-06-11)
+- pluginval is pinned to v1.0.4 with the release SHA-256 in `scripts/run-pluginval.ps1`; "pluginval v2" in the ticket is not an existing release. (2026-12-11, scope: repo, review: 2027-06-11)
+- Apply smoothed gain every block; only multiplying while a smoother chases its target silently drops static Input/Output trims. (2026-12-11, scope: repo, review: 2027-06-11)

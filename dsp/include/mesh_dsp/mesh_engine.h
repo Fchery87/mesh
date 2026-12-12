@@ -81,6 +81,7 @@ public:
     // realtime CPU budget does not pay for a meter that is not being watched.
     void setMetering(bool enabled) noexcept;
     void resetLevelMatch() noexcept;
+    [[nodiscard]] bool levelMatchReady() const noexcept;
     [[nodiscard]] float inputLufs() const noexcept;
     [[nodiscard]] float outputLufs() const noexcept;
     // One-shot trim = input LUFS - output LUFS. Valid after ~3 s of metering.
@@ -93,6 +94,7 @@ private:
     static constexpr int kBypassCapacity = 256;
     static constexpr double kCrossfadeSeconds = 0.010;
     static constexpr double kHoldSeconds = 0.001;
+    static constexpr double kLevelMatchSeconds = 3.0;
 
     [[nodiscard]] static int configIndex(OversamplingFactor factor, PhaseMode phase) noexcept;
     [[nodiscard]] static int factorForConfig(int config) noexcept;

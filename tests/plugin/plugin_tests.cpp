@@ -1,14 +1,102 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
+#include <limits>
 #include <memory>
+#include <vector>
 
 #include <doctest/doctest.h>
 
 #include "PluginProcessor.h"
 
 namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+
+class XorShift32 {
+public:
+    explicit XorShift32(std::uint32_t seed) : state_(seed == 0u ? 0x9E3779B9u : seed) {}
+    std::uint32_t nextUint() {
+        state_ ^= state_ << 13;
+        state_ ^= state_ >> 17;
+        state_ ^= state_ << 5;
+        return state_;
+    }
+    float nextFloat() {
+        const float unit = static_cast<float>(nextUint() >> 8) * (1.0f / 8388608.0f);
+        return (unit * 2.0f) - 1.0f;
+    }
+
+private:
+    std::uint32_t state_;
+};
+
+std::vector<float> makeWhiteNoise(int frames, std::uint32_t seed, float rms) {
+    XorShift32 rng(seed);
+    std::vector<float> values(static_cast<std::size_t>(frames));
+    const float scale = rms * std::sqrt(3.0f);
+    for (int i = 0; i < frames; ++i) {
+        values[static_cast<std::size_t>(i)] = scale * rng.nextFloat();
+    }
+    return values;
+}
+
+// Paul Kellet's economy pink-noise filter, high-passed at 40 Hz (the raw
+// filter carries most of its energy below the audio band) and normalised to
+// the requested RMS.
+std::vector<float> makePinkNoise(int frames, std::uint32_t seed, float rms) {
+    XorShift32 rng(seed);
+    std::vector<float> values(static_cast<std::size_t>(frames));
+    float b0 = 0.0f;
+    float b1 = 0.0f;
+    float b2 = 0.0f;
+    float b3 = 0.0f;
+    float b4 = 0.0f;
+    float b5 = 0.0f;
+    float b6 = 0.0f;
+    constexpr double kSampleRate = 48000.0;
+    const float coefficient = static_cast<float>(1.0 / (1.0 + (2.0 * kPi * 40.0 / kSampleRate)));
+    float previousInput = 0.0f;
+    float previousStage = 0.0f;
+    float highPassA = 0.0f;
+    float highPassB = 0.0f;
+    double energy = 0.0;
+    for (int i = 0; i < frames; ++i) {
+        const float white = rng.nextFloat();
+        b0 = 0.99886f * b0 + white * 0.0555179f;
+        b1 = 0.99332f * b1 + white * 0.0750759f;
+        b2 = 0.96900f * b2 + white * 0.1538520f;
+        b3 = 0.86650f * b3 + white * 0.3104856f;
+        b4 = 0.55000f * b4 + white * 0.5329522f;
+        b5 = -0.7616f * b5 - white * 0.0168980f;
+        const float pink = b0 + b1 + b2 + b3 + b4 + b5 + b6 + (white * 0.5362f);
+        b6 = white * 0.115926f;
+        // Two cascaded one-pole high-passes at 40 Hz.
+        highPassA = coefficient * (highPassA + pink - previousInput);
+        previousInput = pink;
+        highPassB = coefficient * (highPassB + highPassA - previousStage);
+        previousStage = highPassA;
+        values[static_cast<std::size_t>(i)] = highPassB;
+        energy += static_cast<double>(highPassB) * highPassB;
+    }
+    const float measured = static_cast<float>(std::sqrt(energy / std::max(frames, 1)));
+    const float scale = (measured > 1.0e-12f) ? (rms / measured) : 1.0f;
+    for (auto& value : values) {
+        value *= scale;
+    }
+    return values;
+}
+
+std::vector<float> makeTone(int frames, double amplitude, double frequency, double sampleRate) {
+    std::vector<float> values(static_cast<std::size_t>(frames));
+    for (int i = 0; i < frames; ++i) {
+        values[static_cast<std::size_t>(i)] =
+            static_cast<float>(amplitude * std::sin((2.0 * kPi * frequency * i) / sampleRate));
+    }
+    return values;
+}
 
 float rawValue(MeshAudioProcessor& processor, const char* id) {
     const auto* value = processor.valueTreeState().getRawParameterValue(id);
@@ -26,6 +114,61 @@ void setValue(MeshAudioProcessor& processor, const char* id, float value) {
     parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
     parameter->endChangeGesture();
     processor.valueTreeState().copyState();
+}
+
+// Renders a mono signal to both channels through processBlock and returns the
+// left channel. The processor must already be prepared.
+std::vector<float> renderStereo(MeshAudioProcessor& processor, const std::vector<float>& input,
+                                int blockSize) {
+    const int frames = static_cast<int>(input.size());
+    std::vector<float> output(static_cast<std::size_t>(frames), 0.0f);
+    juce::AudioBuffer<float> buffer(2, blockSize);
+    juce::MidiBuffer midi;
+    for (int offset = 0; offset < frames; offset += blockSize) {
+        const int count = std::min(blockSize, frames - offset);
+        buffer.setSize(2, count, false, false, true);
+        for (int channel = 0; channel < 2; ++channel) {
+            std::copy(input.begin() + offset, input.begin() + offset + count,
+                      buffer.getWritePointer(channel));
+        }
+        processor.processBlock(buffer, midi);
+        std::copy(buffer.getReadPointer(0), buffer.getReadPointer(0) + count,
+                  output.begin() + offset);
+    }
+    return output;
+}
+
+// Renders a mono main signal with a mono key on the sidechain bus (4-channel
+// buffer: main L/R then sidechain L/R).
+std::vector<float> renderWithSidechain(MeshAudioProcessor& processor,
+                                       const std::vector<float>& input,
+                                       const std::vector<float>& key, int blockSize) {
+    const int frames = static_cast<int>(input.size());
+    std::vector<float> output(static_cast<std::size_t>(frames), 0.0f);
+    juce::AudioBuffer<float> buffer(4, blockSize);
+    juce::MidiBuffer midi;
+    for (int offset = 0; offset < frames; offset += blockSize) {
+        const int count = std::min(blockSize, frames - offset);
+        buffer.setSize(4, count, false, false, true);
+        for (int channel = 0; channel < 4; ++channel) {
+            const auto& source = (channel < 2) ? input : key;
+            std::copy(source.begin() + offset, source.begin() + offset + count,
+                      buffer.getWritePointer(channel));
+        }
+        processor.processBlock(buffer, midi);
+        std::copy(buffer.getReadPointer(0), buffer.getReadPointer(0) + count,
+                  output.begin() + offset);
+    }
+    return output;
+}
+
+void configureProcessor(MeshAudioProcessor& processor, float liveOversampling, float phaseMode,
+                        float mix, bool bypass) {
+    setValue(processor, mesh_ids::liveOversampling, liveOversampling);
+    setValue(processor, mesh_ids::phaseMode, phaseMode);
+    setValue(processor, mesh_ids::mix, mix);
+    setValue(processor, mesh_ids::bypass, bypass ? 1.0f : 0.0f);
+    setValue(processor, mesh_ids::thdColor, 0.0f);
 }
 
 void fillSine(juce::AudioBuffer<float>& buffer, float amplitude = 0.25f) {
@@ -318,4 +461,349 @@ TEST_CASE("PreSonus IGainReductionInfo extension answers the VST3 query") {
     REQUIRE(processorObject != nullptr);
     auto* processorInfo = static_cast<HostGainReductionInfo*>(processorObject);
     REQUIRE(processorInfo->getGainReductionValueInDb() <= 0.0);
+}
+
+TEST_CASE("Control Gang moves the companion channel control") {
+    MeshAudioProcessor processor;
+    REQUIRE(rawValue(processor, mesh_ids::controlGang) == doctest::Approx(1.0f));
+
+    processor.setGangedParameterValue(mesh_ids::chInput[0], 5.0f);
+    REQUIRE(rawValue(processor, mesh_ids::chInput[0]) == doctest::Approx(5.0f));
+    REQUIRE(rawValue(processor, mesh_ids::chInput[1]) == doctest::Approx(5.0f));
+
+    processor.setGangedParameterValue(mesh_ids::chBias[1], 2.0f);
+    REQUIRE(rawValue(processor, mesh_ids::chBias[0]) == doctest::Approx(2.0f));
+    REQUIRE(rawValue(processor, mesh_ids::chBias[1]) == doctest::Approx(2.0f));
+
+    REQUIRE(MeshAudioProcessor::companionParameterId(mesh_ids::chTime[0]) ==
+            juce::String(mesh_ids::chTime[1]));
+    REQUIRE(MeshAudioProcessor::companionParameterId(mesh_ids::mix).isEmpty());
+
+    setValue(processor, mesh_ids::controlGang, 0.0f);
+    processor.setGangedParameterValue(mesh_ids::chInput[0], -4.0f);
+    REQUIRE(rawValue(processor, mesh_ids::chInput[0]) == doctest::Approx(-4.0f));
+    REQUIRE(rawValue(processor, mesh_ids::chInput[1]) == doctest::Approx(5.0f));
+}
+
+TEST_CASE("Mix 0 and True Bypass null across every OS and phase mode") {
+    constexpr int frames = 12000;
+    constexpr int blockSize = 512;
+    const std::vector<float> input = makeWhiteNoise(frames, 0x12345678u, 0.2f);
+
+    for (int osChoice = 0; osChoice < 4; ++osChoice) {
+        for (int phaseChoice = 0; phaseChoice < 2; ++phaseChoice) {
+            for (const bool trueBypass : {false, true}) {
+                MeshAudioProcessor processor;
+                configureProcessor(processor, static_cast<float>(osChoice),
+                                   static_cast<float>(phaseChoice), trueBypass ? 100.0f : 0.0f,
+                                   trueBypass);
+                processor.prepareToPlay(48000.0, blockSize);
+                processor.flushAsyncUpdates();
+                const int latency = processor.getLatencySamples();
+                REQUIRE(latency == processor.expectedLatencySamples());
+
+                const std::vector<float> output = renderStereo(processor, input, blockSize);
+                float maxDifference = 0.0f;
+                for (int i = latency; i < frames; ++i) {
+                    maxDifference = std::max(
+                        maxDifference, std::fabs(output[static_cast<std::size_t>(i)] -
+                                                 input[static_cast<std::size_t>(i - latency)]));
+                }
+                INFO("os " << osChoice << " phase " << phaseChoice << " bypass " << trueBypass
+                           << " latency " << latency << " max diff " << maxDifference);
+                if (osChoice == 0) {
+                    REQUIRE(latency == 0);
+                }
+                REQUIRE(maxDifference < 1.0e-6f);
+            }
+        }
+    }
+}
+
+TEST_CASE("Reported latency matches the measured wet-path delay") {
+    constexpr double rate = 48000.0;
+    constexpr int blockSize = 512;
+    constexpr int frames = 8192;
+    for (int osChoice = 0; osChoice < 4; ++osChoice) {
+        for (int phaseChoice = 0; phaseChoice < 2; ++phaseChoice) {
+            MeshAudioProcessor processor;
+            configureProcessor(processor, static_cast<float>(osChoice),
+                               static_cast<float>(phaseChoice), 100.0f, false);
+            setValue(processor, mesh_ids::chThreshold[0], 10.0f);
+            setValue(processor, mesh_ids::chThreshold[1], 10.0f);
+            processor.prepareToPlay(rate, blockSize);
+            processor.flushAsyncUpdates();
+            const int reported = processor.getLatencySamples();
+
+            int measured = 0;
+            if (phaseChoice == 1) {
+                // Linear phase: a symmetric FIR impulse response peaks at the
+                // exact half-order delay.
+                std::vector<float> impulse(static_cast<std::size_t>(frames), 0.0f);
+                impulse[200] = 0.1f;
+                const std::vector<float> output = renderStereo(processor, impulse, blockSize);
+                float peak = 0.0f;
+                for (int i = 190; i < 400; ++i) {
+                    const float value = std::fabs(output[static_cast<std::size_t>(i)]);
+                    if (value > peak) {
+                        peak = value;
+                        measured = i - 200;
+                    }
+                }
+            } else {
+                // Min phase: cross-correlate a quiet 1 kHz sine with the wet
+                // output and take the integer lag of maximum correlation.
+                const std::vector<float> tone = makeTone(frames, 0.01, 1000.0, rate);
+                const std::vector<float> output = renderStereo(processor, tone, blockSize);
+                double best = -1.0;
+                for (int lag = 0; lag <= 24; ++lag) {
+                    double sum = 0.0;
+                    for (int i = 1024; i < frames; ++i) {
+                        sum += static_cast<double>(output[static_cast<std::size_t>(i)]) *
+                               static_cast<double>(tone[static_cast<std::size_t>(i - lag)]);
+                    }
+                    if (sum > best) {
+                        best = sum;
+                        measured = lag;
+                    }
+                }
+            }
+            INFO("os " << osChoice << " phase " << phaseChoice << " reported " << reported
+                       << " measured " << measured);
+            REQUIRE(std::abs(measured - reported) <= 1);
+        }
+    }
+}
+
+TEST_CASE("External sidechain keys GR and a silent or disconnected key gives 0 dB") {
+    constexpr double rate = 48000.0;
+    constexpr int blockSize = 512;
+    constexpr int frames = 24000;
+    const std::vector<float> mainAudio = makeTone(frames, 0.001, 220.0, rate);
+    const std::vector<float> loudKey = makeTone(frames, 0.5, 1000.0, rate);
+    const std::vector<float> silentKey(static_cast<std::size_t>(frames), 0.0f);
+
+    juce::AudioProcessor::BusesLayout withSidechain;
+    withSidechain.inputBuses.add(juce::AudioChannelSet::stereo());
+    withSidechain.inputBuses.add(juce::AudioChannelSet::stereo());
+    withSidechain.outputBuses.add(juce::AudioChannelSet::stereo());
+
+    const auto configureExternal = [](MeshAudioProcessor& processor) {
+        setValue(processor, mesh_ids::source, 1.0f); // External
+        setValue(processor, mesh_ids::tap, 1.0f);    // Feed-Forward
+        setValue(processor, mesh_ids::chThreshold[0], 7.0f);
+        setValue(processor, mesh_ids::chThreshold[1], 7.0f);
+        setValue(processor, mesh_ids::chBias[0], 5.0f);
+        setValue(processor, mesh_ids::chBias[1], 5.0f);
+        setValue(processor, mesh_ids::thdColor, 0.0f);
+    };
+
+    {
+        MeshAudioProcessor processor;
+        REQUIRE(processor.setBusesLayout(withSidechain));
+        configureExternal(processor);
+        processor.prepareToPlay(rate, blockSize);
+        renderWithSidechain(processor, mainAudio, loudKey, blockSize);
+        INFO("external key GR " << processor.gainReductionDb());
+        REQUIRE(processor.gainReductionDb() > 1.0f);
+    }
+    {
+        MeshAudioProcessor processor;
+        REQUIRE(processor.setBusesLayout(withSidechain));
+        configureExternal(processor);
+        processor.prepareToPlay(rate, blockSize);
+        renderWithSidechain(processor, mainAudio, silentKey, blockSize);
+        INFO("silent key GR " << processor.gainReductionDb());
+        REQUIRE(processor.gainReductionDb() < 0.1f);
+    }
+    {
+        MeshAudioProcessor processor; // sidechain bus left disconnected
+        configureExternal(processor);
+        processor.prepareToPlay(rate, blockSize);
+        renderStereo(processor, mainAudio, blockSize);
+        INFO("disconnected key GR " << processor.gainReductionDb());
+        REQUIRE(processor.gainReductionDb() < 0.1f);
+    }
+}
+
+TEST_CASE("Level-Match one-shot writes Output and matches loudness within 0.5 LU") {
+    constexpr double rate = 48000.0;
+    constexpr int blockSize = 512;
+    constexpr int frames = static_cast<int>(rate) * 4;
+    const std::vector<float> pink = makePinkNoise(frames, 0x600Du, 0.125f); // about -18 dBFS
+
+    MeshAudioProcessor processor;
+    setValue(processor, mesh_ids::chInput[0], 18.0f);
+    setValue(processor, mesh_ids::chInput[1], 18.0f);
+    setValue(processor, mesh_ids::chThreshold[0], 5.0f);
+    setValue(processor, mesh_ids::chThreshold[1], 5.0f);
+    setValue(processor, mesh_ids::chBias[0], 5.0f);
+    setValue(processor, mesh_ids::chBias[1], 5.0f);
+    setValue(processor, mesh_ids::thdColor, 0.0f);
+    setValue(processor, mesh_ids::liveOversampling, 3.0f); // 8x for headroom
+    processor.prepareToPlay(rate, blockSize);
+
+    processor.triggerLevelMatch();
+    REQUIRE(processor.isLevelMatchMeasuring());
+    renderStereo(processor, pink, blockSize);
+    processor.flushAsyncUpdates();
+    REQUIRE_FALSE(processor.isLevelMatchMeasuring());
+    REQUIRE(processor.levelMatchApplyCount() == 1);
+
+    const float firstTrim = processor.lastLevelMatchTrimDb();
+    INFO("first trim " << firstTrim << " dB, input " << processor.inputLufs() << " LUFS, output "
+                       << processor.outputLufs() << " LUFS");
+    REQUIRE(std::fabs(firstTrim) > 0.5f);
+    REQUIRE(std::fabs(firstTrim) <= 18.0f);
+    REQUIRE(rawValue(processor, mesh_ids::chOutput[0]) == doctest::Approx(firstTrim).epsilon(0.01));
+    REQUIRE(rawValue(processor, mesh_ids::chOutput[1]) == doctest::Approx(firstTrim).epsilon(0.01));
+
+    // A second measurement on the already-matched signal must be near zero.
+    processor.triggerLevelMatch();
+    renderStereo(processor, pink, blockSize);
+    processor.flushAsyncUpdates();
+    const float residual = processor.lastLevelMatchTrimDb();
+    INFO("first trim " << firstTrim << " dB, residual " << residual << " dB");
+    REQUIRE(std::fabs(residual) < 0.5f);
+}
+
+TEST_CASE("Render Oversampling engages for non-realtime processing") {
+    MeshAudioProcessor processor;
+    setValue(processor, mesh_ids::liveOversampling, 1.0f);   // 2x live
+    setValue(processor, mesh_ids::renderOversampling, 2.0f); // 4x render
+    setValue(processor, mesh_ids::phaseMode, 0.0f);
+    processor.prepareToPlay(48000.0, 512);
+    processor.flushAsyncUpdates();
+    REQUIRE(processor.activeOversamplingFactor() == mesh_dsp::OversamplingFactor::X2);
+
+    processor.setNonRealtime(true);
+    juce::AudioBuffer<float> buffer(2, 512);
+    fillSine(buffer);
+    juce::MidiBuffer midi;
+    processor.processBlock(buffer, midi);
+    processor.flushAsyncUpdates();
+    REQUIRE(processor.activeOversamplingFactor() == mesh_dsp::OversamplingFactor::X4);
+    REQUIRE(processor.getLatencySamples() == processor.expectedLatencySamples());
+
+    processor.setNonRealtime(false);
+    fillSine(buffer);
+    processor.processBlock(buffer, midi);
+    processor.flushAsyncUpdates();
+    REQUIRE(processor.activeOversamplingFactor() == mesh_dsp::OversamplingFactor::X2);
+    REQUIRE(processor.getLatencySamples() == processor.expectedLatencySamples());
+}
+
+TEST_CASE("Offline renders with an identical seed are bit-identical") {
+    constexpr int frames = 24000;
+    constexpr int blockSize = 512;
+    const std::vector<float> input = makePinkNoise(frames, 0x5EEDu, 0.2f);
+
+    const auto renderOnce = [&]() {
+        MeshAudioProcessor processor;
+        setValue(processor, mesh_ids::chInput[0], 6.0f);
+        setValue(processor, mesh_ids::chInput[1], 6.0f);
+        setValue(processor, mesh_ids::chThreshold[0], 3.0f);
+        setValue(processor, mesh_ids::chThreshold[1], 3.0f);
+        setValue(processor, mesh_ids::unitSeed, 0.0f);
+        setValue(processor, mesh_ids::liveOversampling, 1.0f);   // 2x
+        setValue(processor, mesh_ids::renderOversampling, 3.0f); // 8x
+        setValue(processor, mesh_ids::thdColor, 100.0f);
+        processor.setNonRealtime(true);
+        processor.prepareToPlay(48000.0, blockSize);
+        processor.flushAsyncUpdates();
+        REQUIRE(processor.activeOversamplingFactor() == mesh_dsp::OversamplingFactor::X8);
+        return renderStereo(processor, input, blockSize);
+    };
+
+    const std::vector<float> first = renderOnce();
+    const std::vector<float> second = renderOnce();
+    REQUIRE(first.size() == second.size());
+    std::size_t differences = 0;
+    for (std::size_t i = 0; i < first.size(); ++i) {
+        if (std::memcmp(&first[i], &second[i], sizeof(float)) != 0) {
+            ++differences;
+        }
+    }
+    REQUIRE(differences == 0);
+}
+
+TEST_CASE("All sample rates and buffer sizes process finite audio") {
+    const double rates[] = {44100.0, 48000.0, 88200.0, 96000.0, 192000.0};
+    const int blockSizes[] = {1, 7, 32, 64, 128, 512, 1024, 4096};
+    for (const double rate : rates) {
+        for (const int blockSize : blockSizes) {
+            MeshAudioProcessor processor;
+            processor.prepareToPlay(rate, blockSize);
+            juce::AudioBuffer<float> buffer(2, blockSize);
+            juce::MidiBuffer midi;
+            double phase = 0.0;
+            for (int block = 0; block < 4; ++block) {
+                for (int i = 0; i < blockSize; ++i) {
+                    const float sample = static_cast<float>(0.2 * std::sin(phase));
+                    phase += 2.0 * kPi * 1000.0 / rate;
+                    buffer.setSample(0, i, sample);
+                    buffer.setSample(1, i, sample);
+                }
+                processor.processBlock(buffer, midi);
+                REQUIRE(bufferIsFinite(buffer));
+            }
+        }
+    }
+}
+
+TEST_CASE("Hostile input, rapid automation and non-realtime toggles stay finite") {
+    constexpr int blockSize = 256;
+    MeshAudioProcessor processor;
+    juce::AudioProcessor::BusesLayout withSidechain;
+    withSidechain.inputBuses.add(juce::AudioChannelSet::stereo());
+    withSidechain.inputBuses.add(juce::AudioChannelSet::stereo());
+    withSidechain.outputBuses.add(juce::AudioChannelSet::stereo());
+    REQUIRE(processor.setBusesLayout(withSidechain));
+    processor.prepareToPlay(48000.0, blockSize);
+
+    juce::AudioBuffer<float> buffer(4, blockSize);
+    juce::MidiBuffer midi;
+    const auto mainOutputIsFinite = [&buffer, blockSize] {
+        juce::AudioBuffer<float> mainView(buffer.getArrayOfWritePointers(), 2, blockSize);
+        return bufferIsFinite(mainView);
+    };
+
+    const float hostile[] = {std::numeric_limits<float>::quiet_NaN(),
+                             std::numeric_limits<float>::infinity(),
+                             -std::numeric_limits<float>::infinity(), 1000.0f, 1.0e-30f};
+    int hostileIndex = 0;
+    for (int block = 0; block < 64; ++block) {
+        for (int channel = 0; channel < 4; ++channel) {
+            for (int i = 0; i < blockSize; ++i) {
+                const float value = hostile[(hostileIndex++) % 5];
+                buffer.setSample(channel, i, value);
+            }
+        }
+        if ((block % 8) == 0) {
+            processor.setNonRealtime((block % 16) == 0);
+        }
+        processor.processBlock(buffer, midi);
+        REQUIRE(mainOutputIsFinite());
+    }
+
+    // Rapid block-boundary automation of every automatable parameter.
+    auto* bypassParameter = processor.valueTreeState().getParameter(mesh_ids::bypass);
+    for (int block = 0; block < 128; ++block) {
+        for (auto* parameter : processor.getParameters()) {
+            if (parameter->isAutomatable() && (parameter != bypassParameter)) {
+                const float value = static_cast<float>((block * 37 + hostileIndex) % 100) / 100.0f;
+                parameter->setValueNotifyingHost(value);
+            }
+        }
+        for (int channel = 0; channel < 4; ++channel) {
+            for (int i = 0; i < blockSize; ++i) {
+                buffer.setSample(channel, i,
+                                 0.2f * std::sin(2.0f * juce::MathConstants<float>::pi *
+                                                 static_cast<float>(i + block * blockSize) *
+                                                 1000.0f / 48000.0f));
+            }
+        }
+        processor.processBlock(buffer, midi);
+        REQUIRE(mainOutputIsFinite());
+    }
 }

@@ -52,10 +52,30 @@ public:
     bool loadPresetState(const juce::ValueTree& preset);
     void resetToDefaults();
     [[nodiscard]] int expectedLatencySamples() const noexcept;
-    // Message thread: enable/clear the BS.1770 meters used by Level-Match.
-    void setLevelMatchMetering(bool enabled) { engine_.setMetering(enabled); }
-    void resetLevelMatchMetering() { engine_.resetLevelMatch(); }
-    void applyLevelMatch();
+    [[nodiscard]] mesh_dsp::OversamplingFactor activeOversamplingFactor() const noexcept {
+        return activeOversampling_.load();
+    }
+    [[nodiscard]] mesh_dsp::PhaseMode activePhaseMode() const noexcept {
+        return activePhase_.load();
+    }
+
+    // Control Gang: message thread. Moves the companion channel control when
+    // the gang is enabled, leaving the VST3 parameter tree independent.
+    [[nodiscard]] static juce::String companionParameterId(const juce::String& parameterID);
+    void setGangedParameterValue(const juce::String& parameterID, float value);
+
+    // Level-Match: start a one-shot measurement; once ~3 s of audio has been
+    // metered the resulting trim is written to Output on the message thread.
+    void triggerLevelMatch();
+    void cancelLevelMatch();
+    [[nodiscard]] bool isLevelMatchMeasuring() const noexcept {
+        return levelMatchArmed_.load() || levelMatchReady_.load() || levelMatchArmPending_.load();
+    }
+    [[nodiscard]] float lastLevelMatchTrimDb() const noexcept { return levelMatchTrimDb_.load(); }
+    [[nodiscard]] int levelMatchApplyCount() const noexcept { return levelMatchApplyCount_.load(); }
+    [[nodiscard]] float inputLufs() const noexcept { return inputLufsDb_.load(); }
+    [[nodiscard]] float outputLufs() const noexcept { return outputLufsDb_.load(); }
+
     // Test seam: run a pending AsyncUpdater on the calling (message) thread.
     void flushAsyncUpdates() {
         handleUpdateNowIfNeeded();
@@ -73,6 +93,7 @@ private:
     void updateLatency();
     void initialiseSlots();
     void setParameterValue(const char* id, float value);
+    void applyLevelMatchTrim(float trimDb);
     [[nodiscard]] float rawValue(const char* id) const;
     [[nodiscard]] int rawChoice(const char* id) const;
     [[nodiscard]] bool rawBool(const char* id) const;
@@ -86,9 +107,22 @@ private:
     std::atomic<bool> paramsDirty_{true};
     std::atomic<bool> nonRealtime_{false};
     std::atomic<float> gainReductionDb_{0.0f};
+    std::atomic<mesh_dsp::OversamplingFactor> activeOversampling_{mesh_dsp::OversamplingFactor::X2};
+    std::atomic<mesh_dsp::PhaseMode> activePhase_{mesh_dsp::PhaseMode::MinimumPhase};
+    std::atomic<bool> levelMatchArmed_{false};
+    std::atomic<bool> levelMatchArmPending_{false};
+    std::atomic<bool> levelMatchDisarmPending_{false};
+    std::atomic<bool> levelMatchReady_{false};
+    std::atomic<bool> levelMatchApplied_{false};
+    std::atomic<float> levelMatchTrimDb_{0.0f};
+    std::atomic<int> levelMatchApplyCount_{0};
+    float levelMatchBaseOutputDb_[2] = {0.0f, 0.0f};
+    std::atomic<float> inputLufsDb_{-120.0f};
+    std::atomic<float> outputLufsDb_{-120.0f};
     double sampleRate_ = 48000.0;
     int blockSize_ = 512;
     bool prepared_ = false;
+    bool meteringActive_ = false;
     juce::ValueTree slotA_{};
     juce::ValueTree slotB_{};
     bool activeSlotB_ = false;

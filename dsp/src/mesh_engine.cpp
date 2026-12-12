@@ -177,6 +177,14 @@ void MeshEngine::resetLevelMatch() noexcept {
     outputMeter_.reset();
 }
 
+bool MeshEngine::levelMatchReady() const noexcept {
+    if (!metering_ || !inputMeter_.valid() || !outputMeter_.valid()) {
+        return false;
+    }
+    const auto windowSamples = static_cast<int>(std::lround(kLevelMatchSeconds * sampleRate_));
+    return inputMeter_.samplesProcessed() >= windowSamples;
+}
+
 float MeshEngine::inputLufs() const noexcept {
     return inputMeter_.lufs();
 }
@@ -461,11 +469,9 @@ void MeshEngine::processWet(float* const* channels, int activeChannels, int offs
     const float outTarget1 = std::pow(10.0f, params_.channel[1].outputDb / 20.0f);
     outputGain_[0].setTarget(outTarget0);
     outputGain_[1].setTarget(outTarget1);
-    const bool smoothOutput =
-        !listen &&
-        ((std::fabs(outputGain_[0].current() - outTarget0) > 1.0e-5f) ||
-         ((activeChannels >= 2) && (std::fabs(outputGain_[1].current() - outTarget1) > 1.0e-5f)));
-    if (smoothOutput) {
+    // Apply the smoothed gain on every block (see the input-gain note above).
+    // Listen monitors the conditioned key, so it stays pre-output-gain.
+    if (!listen) {
         for (int i = 0; i < numSamples; ++i) {
             for (int ch = 0; ch < activeChannels; ++ch) {
                 outputPointers[ch][i] *= outputGain_[ch].next();
@@ -542,14 +548,11 @@ void MeshEngine::processWithSidechain(float* const* channels, int numChannels,
     const float inputTarget1 = std::pow(10.0f, params_.channel[1].inputDb / 20.0f);
     inputGain_[0].setTarget(inputTarget0);
     inputGain_[1].setTarget(inputTarget1);
-    const bool smoothInput =
-        (std::fabs(inputGain_[0].current() - inputTarget0) > 1.0e-5f) ||
-        ((activeChannels >= 2) && (std::fabs(inputGain_[1].current() - inputTarget1) > 1.0e-5f));
-    if (smoothInput) {
-        for (int i = 0; i < numSamples; ++i) {
-            for (int channel = 0; channel < activeChannels; ++channel) {
-                channels[channel][i] *= inputGain_[channel].next();
-            }
+    // Apply the smoothed gain on every block: only multiplying while the
+    // smoother is catching a new target drops the gain at steady state.
+    for (int i = 0; i < numSamples; ++i) {
+        for (int channel = 0; channel < activeChannels; ++channel) {
+            channels[channel][i] *= inputGain_[channel].next();
         }
     }
 

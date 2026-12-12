@@ -148,3 +148,19 @@ if(TARGET juce::juce_audio_utils)
 else()
     message(STATUS "JUCE target unavailable; skipping mesh_plugin_tests")
 endif()
+
+# Optional pluginval v1.0.4 compliance run (strictness 10). The PowerShell
+# helper pins and SHA-256-verifies the official Tracktion binary; the CTest is
+# registered only when the binary has already been fetched.
+find_program(MESH_PLUGINVAL_EXECUTABLE pluginval
+    HINTS "${CMAKE_SOURCE_DIR}/build/tools/pluginval-1.0.4")
+if(MESH_PLUGINVAL_EXECUTABLE)
+    add_test(NAME mesh_pluginval
+        COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                -File "${CMAKE_SOURCE_DIR}/scripts/run-pluginval.ps1"
+                -Configuration $<CONFIG>
+                -Strictness 10)
+    set_tests_properties(mesh_pluginval PROPERTIES TIMEOUT 1800 LABELS "plugin")
+else()
+    message(STATUS "pluginval not found; skipping mesh_pluginval CTest (use scripts/run-pluginval.ps1)")
+endif()

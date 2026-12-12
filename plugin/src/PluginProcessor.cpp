@@ -195,6 +195,8 @@ void MeshAudioProcessor::applyEngineParams() {
         return;
     }
     activeParams_ = buildEngineParams();
+    activeOversampling_.store(activeParams_.config.liveOversampling);
+    activePhase_.store(activeParams_.config.phaseMode);
     engine_.setParams(activeParams_);
 }
 
@@ -206,10 +208,10 @@ void MeshAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     if (auto* mainBus = getBus(false, 0)) {
         engine_.setMono(mainBus->getNumberOfChannels() == 1);
     }
+    prepared_ = true;
     paramsDirty_.store(true);
     applyEngineParams();
     setLatencySamples(engine_.latencySamples());
-    prepared_ = true;
 }
 
 bool MeshAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
@@ -236,6 +238,17 @@ void MeshAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
     if (!prepared_) {
         return;
     }
+
+    if (levelMatchArmPending_.exchange(false) && levelMatchArmed_.load()) {
+        engine_.setMetering(true);
+        engine_.resetLevelMatch();
+        meteringActive_ = true;
+    }
+    if (levelMatchDisarmPending_.exchange(false)) {
+        engine_.setMetering(false);
+        meteringActive_ = false;
+    }
+
     if (paramsDirty_.exchange(false)) {
         applyEngineParams();
     }
@@ -267,6 +280,17 @@ void MeshAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
         engine_.process(channels, numChannels, numSamples);
     }
     gainReductionDb_.store(std::max(cell_.gainReductionDb(0), cell_.gainReductionDb(1)));
+
+    if (meteringActive_) {
+        inputLufsDb_.store(engine_.inputLufs());
+        outputLufsDb_.store(engine_.outputLufs());
+        if (levelMatchArmed_.load() && engine_.levelMatchReady()) {
+            levelMatchTrimDb_.store(engine_.levelMatchTrimDb());
+            levelMatchArmed_.store(false);
+            levelMatchReady_.store(true);
+            triggerAsyncUpdate();
+        }
+    }
 }
 
 juce::AudioProcessorParameter* MeshAudioProcessor::getBypassParameter() const {
@@ -285,7 +309,44 @@ void MeshAudioProcessor::setNonRealtime(bool isNonRealtime) noexcept {
 }
 
 void MeshAudioProcessor::handleAsyncUpdate() {
+    if (levelMatchReady_.exchange(false)) {
+        const float trim = levelMatchTrimDb_.load();
+        if (!levelMatchApplied_.exchange(true)) {
+            applyLevelMatchTrim(trim);
+        }
+        levelMatchDisarmPending_.store(true);
+    }
     updateLatency();
+}
+
+void MeshAudioProcessor::triggerLevelMatch() {
+    levelMatchReady_.store(false);
+    levelMatchApplied_.store(false);
+    levelMatchTrimDb_.store(0.0f);
+    levelMatchDisarmPending_.store(false);
+    levelMatchBaseOutputDb_[0] = rawValue(mesh_ids::chOutput[0]);
+    levelMatchBaseOutputDb_[1] = rawValue(mesh_ids::chOutput[1]);
+    levelMatchArmed_.store(true);
+    levelMatchArmPending_.store(true);
+}
+
+void MeshAudioProcessor::cancelLevelMatch() {
+    levelMatchArmed_.store(false);
+    levelMatchArmPending_.store(false);
+    levelMatchReady_.store(false);
+    levelMatchDisarmPending_.store(true);
+}
+
+void MeshAudioProcessor::applyLevelMatchTrim(float trimDb) {
+    levelMatchApplyCount_.fetch_add(1);
+    if (!std::isfinite(trimDb) || (std::abs(trimDb) <= 0.01f)) {
+        return;
+    }
+    for (int channel = 0; channel < 2; ++channel) {
+        const float output = levelMatchBaseOutputDb_[channel] + trimDb;
+        setParameterValue(mesh_ids::chOutput[channel], output);
+    }
+    paramsDirty_.store(true);
 }
 
 void MeshAudioProcessor::updateLatency() {
@@ -426,16 +487,29 @@ bool MeshAudioProcessor::loadPresetState(const juce::ValueTree& preset) {
     return true;
 }
 
-void MeshAudioProcessor::applyLevelMatch() {
-    const float trim = engine_.levelMatchTrimDb();
-    if (std::abs(trim) <= 0.01f) {
+juce::String MeshAudioProcessor::companionParameterId(const juce::String& parameterID) {
+    const char* const* const lists[] = {
+        mesh_ids::chInput,   mesh_ids::chThreshold, mesh_ids::chBias, mesh_ids::chAttack,
+        mesh_ids::chRelease, mesh_ids::chOutput,    mesh_ids::chTime};
+    for (const auto* list : lists) {
+        for (int channel = 0; channel < 2; ++channel) {
+            if (parameterID == list[channel]) {
+                return list[1 - channel];
+            }
+        }
+    }
+    return {};
+}
+
+void MeshAudioProcessor::setGangedParameterValue(const juce::String& parameterID, float value) {
+    setParameterValue(parameterID.toRawUTF8(), value);
+    if (!rawBool(mesh_ids::controlGang)) {
         return;
     }
-    for (int channel = 0; channel < 2; ++channel) {
-        const float output = rawValue(mesh_ids::chOutput[channel]) + trim;
-        setParameterValue(mesh_ids::chOutput[channel], output);
+    const auto companion = companionParameterId(parameterID);
+    if (companion.isNotEmpty()) {
+        setParameterValue(companion.toRawUTF8(), value);
     }
-    paramsDirty_.store(true);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() {
