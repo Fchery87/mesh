@@ -22,8 +22,8 @@ public:
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
     void processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override;
 
-    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
-    bool hasEditor() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
 
     const juce::String getName() const override { return "Mesh"; }
     bool acceptsMidi() const override { return false; }
@@ -48,6 +48,7 @@ public:
     [[nodiscard]] juce::UndoManager& undoManager() noexcept { return undoManager_; }
     void copyAtoB();
     void toggleAB();
+    [[nodiscard]] bool isSlotBActive() const noexcept { return activeSlotB_; }
     [[nodiscard]] juce::ValueTree currentStateTree();
     bool loadPresetState(const juce::ValueTree& preset);
     void resetToDefaults();
@@ -75,6 +76,24 @@ public:
     [[nodiscard]] int levelMatchApplyCount() const noexcept { return levelMatchApplyCount_.load(); }
     [[nodiscard]] float inputLufs() const noexcept { return inputLufsDb_.load(); }
     [[nodiscard]] float outputLufs() const noexcept { return outputLufsDb_.load(); }
+
+    // 60 Hz meter bridge: per-channel block RMS before/after processing and
+    // per-channel gain reduction. Music-thread reads only.
+    [[nodiscard]] float inputRmsDb(int channel) const noexcept {
+        return inputRmsDb_[(channel == 1) ? 1 : 0].load();
+    }
+    [[nodiscard]] float outputRmsDb(int channel) const noexcept {
+        return outputRmsDb_[(channel == 1) ? 1 : 0].load();
+    }
+    [[nodiscard]] float channelGainReductionDb(int channel) const noexcept {
+        return channelGrDb_[(channel == 1) ? 1 : 0].load();
+    }
+
+    // UI gestures: begin/end a host-visible change gesture on the parameter and
+    // its Control Gang companion when applicable.
+    void beginParameterGesture(const juce::String& parameterID);
+    void endParameterGesture(const juce::String& parameterID);
+    void setParameterToDefault(const juce::String& parameterID);
 
     // Test seam: run a pending AsyncUpdater on the calling (message) thread.
     void flushAsyncUpdates() {
@@ -119,6 +138,9 @@ private:
     float levelMatchBaseOutputDb_[2] = {0.0f, 0.0f};
     std::atomic<float> inputLufsDb_{-120.0f};
     std::atomic<float> outputLufsDb_{-120.0f};
+    std::atomic<float> inputRmsDb_[2]{{-120.0f}, {-120.0f}};
+    std::atomic<float> outputRmsDb_[2]{{-120.0f}, {-120.0f}};
+    std::atomic<float> channelGrDb_[2]{{0.0f}, {0.0f}};
     double sampleRate_ = 48000.0;
     int blockSize_ = 512;
     bool prepared_ = false;

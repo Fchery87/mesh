@@ -1,0 +1,3530 @@
+<!DOCTYPE html>
+<!--
+  PROTOTYPE — THROWAWAY UI EXPLORATION (NOT PRODUCTION CODE)
+  Three radically different AAA studio UI variants for Mesh (Ticket 09),
+  switchable via ?variant=A|B|C and the floating bottom bar (← / → keys).
+  Zero neon, zero trademarks, zero dependencies — open directly in any browser.
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Mesh — Ticket 09 UI Prototypes (A / B / C)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    user-select: none;
+  }
+
+  :root {
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  }
+
+  body {
+    background: #0d0e10;
+    color: #e4e7ec;
+    font-family: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 28px 24px 104px;
+    transition: background-color 240ms var(--ease-out);
+  }
+  body.stage-light {
+    background: #cfd4da;
+    color: #1b1e23;
+  }
+  body.stage-warm {
+    background: #0a0a09;
+    color: #ece8df;
+  }
+
+  /* =========================================================================
+     PROTOTYPE CONTEXT BANNER (minimal, outside the plugin frame)
+     ========================================================================= */
+  .proto-header {
+    width: 100%;
+    max-width: 1080px;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 18px;
+    font-size: 12px;
+    letter-spacing: 0.02em;
+    opacity: 0.78;
+  }
+  .proto-header .proto-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 600;
+  }
+  .proto-badge {
+    font-family: 'JetBrains Mono', 'Cascadia Mono', monospace;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 2px 8px;
+    border-radius: 3px;
+    border: 1px solid currentColor;
+    opacity: 0.72;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .proto-hint {
+    font-family: 'JetBrains Mono', 'Cascadia Mono', monospace;
+    font-size: 11px;
+    opacity: 0.72;
+    white-space: nowrap;
+  }
+
+  /* Plugin scale stage */
+  .plugin-stage {
+    transform-origin: top center;
+    transition: transform 200ms var(--ease-out);
+    will-change: transform;
+  }
+
+  /* Common interactive reset */
+  button {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: none;
+    padding: 0;
+    cursor: pointer;
+    transition: transform 140ms var(--ease-out), background-color 140ms ease, border-color 140ms ease, color 140ms ease, opacity 140ms ease;
+  }
+  button:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+  button:focus-visible, select:focus-visible, input:focus-visible {
+    outline: 2px solid #c89b54;
+    outline-offset: 2px;
+  }
+
+  /* Shared knob container */
+  .knob-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    position: relative;
+  }
+  .knob-control {
+    position: relative;
+    cursor: ns-resize;
+    touch-action: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .knob-control svg {
+    display: block;
+    overflow: visible;
+  }
+  .knob-label {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    text-align: center;
+    line-height: 1.1;
+  }
+  .knob-val {
+    font-family: 'JetBrains Mono', 'IBM Plex Mono', 'Consolas', monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 10.5px;
+    line-height: 1.2;
+    padding: 1px 5px;
+    border-radius: 3px;
+    cursor: text;
+    min-width: 50px;
+    text-align: center;
+    border: 1px solid transparent;
+    transition: background-color 120ms ease, border-color 120ms ease;
+  }
+  .knob-val:hover {
+    border-color: rgba(128,128,128,0.28);
+  }
+  .knob-input {
+    width: 62px;
+    font-family: 'JetBrains Mono', 'IBM Plex Mono', monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 10.5px;
+    text-align: center;
+    padding: 1px 4px;
+    border-radius: 3px;
+    outline: none;
+  }
+
+  /* =========================================================================
+     VARIANT A — "PRECISION SLATE" (Architectural Telemetry Console)
+     Chassis: #17191C | Surface: #202328 | Seam: #2C3037 | Ink: #E4E7EC
+     Accent Brass: #C89B54 | Signal Oxide GR: #B86B4B
+     ========================================================================= */
+  .va-shell {
+    width: 1020px;
+    background: #17191c;
+    color: #e4e7ec;
+    border: 1px solid #2c3037;
+    border-radius: 8px;
+    box-shadow: 0 28px 70px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    overflow: hidden;
+    font-family: 'Space Grotesk', 'Segoe UI', sans-serif;
+    position: relative;
+  }
+  .va-shell.bypassed .va-main-surface {
+    opacity: 0.56;
+    filter: saturate(0.35);
+    transition: opacity 180ms var(--ease-out), filter 180ms var(--ease-out);
+  }
+  .va-main-surface {
+    transition: opacity 180ms var(--ease-out), filter 180ms var(--ease-out);
+  }
+
+  /* Top Utility Bar */
+  .va-topbar {
+    height: 46px;
+    background: #131518;
+    border-bottom: 1px solid #282c33;
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .va-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .va-logo-mark {
+    width: 22px;
+    height: 22px;
+    border: 1px solid #3a3f49;
+    border-radius: 4px;
+    display: grid;
+    place-items: center;
+    background: #1c1f24;
+  }
+  .va-wordmark {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.22em;
+    color: #eef0f4;
+  }
+  .va-submark {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 9.5px;
+    letter-spacing: 0.1em;
+    color: #7c8390;
+    text-transform: uppercase;
+    border-left: 1px solid #2b2f37;
+    padding-left: 10px;
+  }
+  .va-preset-group {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    background: #1b1e23;
+    border: 1px solid #2d323a;
+    border-radius: 5px;
+    padding: 2px 4px;
+  }
+  .va-icon-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: 3px;
+    display: grid;
+    place-items: center;
+    color: #98a0ad;
+    font-size: 12px;
+  }
+  .va-icon-btn:hover { background: #262a31; color: #eef0f4; }
+  .va-preset-select {
+    background: transparent;
+    border: none;
+    color: #e4e7ec;
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 3px 8px;
+    min-width: 150px;
+    cursor: pointer;
+  }
+  .va-preset-select option {
+    background: #1b1e23;
+    color: #e4e7ec;
+  }
+  .va-toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .va-pill {
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 4px;
+    border: 1px solid #2e333c;
+    background: #1c1f24;
+    color: #9ba3b0;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10.5px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .va-pill:hover { border-color: #444b57; color: #e4e7ec; }
+  .va-pill.active-brass {
+    background: rgba(200, 155, 84, 0.14);
+    border-color: #c89b54;
+    color: #e7c68c;
+  }
+  .va-pill.active-oxide {
+    background: rgba(184, 107, 75, 0.18);
+    border-color: #b86b4b;
+    color: #e8a78c;
+  }
+  .va-pill.active-bypass {
+    background: #2b2f37;
+    border-color: #7c8390;
+    color: #ffffff;
+  }
+  .va-seg {
+    display: inline-flex;
+    background: #14161a;
+    border: 1px solid #2c3037;
+    border-radius: 4px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .va-seg button {
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 3px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    color: #848c99;
+  }
+  .va-seg button:hover { color: #d5dae2; }
+  .va-seg button.on {
+    background: #2b3038;
+    color: #f0f2f5;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.06);
+  }
+  .va-seg button.on-brass {
+    background: rgba(200, 155, 84, 0.18);
+    color: #e7c68c;
+  }
+
+  /* Hero Telemetry Strip */
+  .va-telemetry {
+    display: grid;
+    grid-template-columns: 230px 1fr 205px;
+    height: 142px;
+    background: #121417;
+    border-bottom: 1px solid #2a2e35;
+  }
+  .va-vu-panel {
+    padding: 12px 14px;
+    border-right: 1px solid #24282f;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .va-tel-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 9.5px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: #78808d;
+  }
+  .va-meter-row {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .va-bar-meta {
+    display: flex;
+    justify-content: space-between;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    color: #9ba3b0;
+  }
+  .va-bar-meta .gr-num {
+    color: #d68b6b;
+    font-weight: 600;
+  }
+  .va-bar-track {
+    height: 7px;
+    background: #1d2026;
+    border-radius: 2px;
+    overflow: hidden;
+    position: relative;
+  }
+  .va-bar-fill-vu {
+    height: 100%;
+    background: linear-gradient(90deg, #5d6a78 0%, #98a8b8 74%, #c89b54 100%);
+    width: 0%;
+    transition: width 45ms linear;
+  }
+  .va-bar-fill-gr {
+    position: absolute;
+    right: 0;
+    top: 0;
+    height: 100%;
+    background: #b86b4b;
+    width: 0%;
+    transition: width 45ms linear;
+  }
+  .va-scale-ticks {
+    display: flex;
+    justify-content: space-between;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 8.5px;
+    color: #5c6370;
+    padding-top: 2px;
+  }
+  .va-scope-panel {
+    position: relative;
+    padding: 8px 12px;
+    display: flex;
+    flex-direction: column;
+  }
+  .va-scope-panel canvas {
+    width: 100%;
+    height: 104px;
+    display: block;
+    margin-top: 4px;
+  }
+  .va-curve-panel {
+    border-left: 1px solid #24282f;
+    padding: 8px 12px;
+    display: flex;
+    flex-direction: column;
+  }
+  .va-curve-panel canvas {
+    width: 100%;
+    height: 104px;
+    display: block;
+    margin-top: 4px;
+  }
+
+  /* Row 1: Symmetrical Dual-Channel Deck + Center Bridge */
+  .va-row1 {
+    display: grid;
+    grid-template-columns: 1fr 144px 1fr;
+    border-bottom: 1px solid #2a2e35;
+    background: #1a1d21;
+  }
+  .va-ch-bank {
+    padding: 16px 16px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    position: relative;
+  }
+  .va-ch-bank.ganged-right {
+    background: rgba(200, 155, 84, 0.025);
+  }
+  .va-ch-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid #262a31;
+    padding-bottom: 7px;
+  }
+  .va-ch-title {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: #d6dbe3;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .va-ch-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #c89b54;
+  }
+  .va-ch-time-tag {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    color: #88909e;
+  }
+  .va-knob-grid {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 6px;
+    align-items: start;
+  }
+  .va-var-drawer {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    background: #15171b;
+    border: 1px solid #2a2e35;
+    border-radius: 5px;
+    padding: 8px 12px;
+    margin-top: 2px;
+    animation: fadeSlideIn 180ms var(--ease-out);
+  }
+  @keyframes fadeSlideIn {
+    from { opacity: 0; transform: translateY(-4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .va-var-slider {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .va-var-head {
+    display: flex;
+    justify-content: space-between;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    color: #9ba3b0;
+  }
+  .va-var-head span:last-child { color: #e7c68c; }
+  .va-range {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 4px;
+    background: #2c313a;
+    border-radius: 2px;
+    outline: none;
+  }
+  .va-range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #d8dce3;
+    border: 2px solid #17191c;
+    cursor: pointer;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.5);
+  }
+
+  /* Center Stereo / Gang Bridge */
+  .va-bridge {
+    background: #15171b;
+    border-left: 1px solid #262a31;
+    border-right: 1px solid #262a31;
+    padding: 14px 10px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    position: relative;
+  }
+  .va-gang-btn {
+    width: 100%;
+    padding: 6px 8px;
+    border-radius: 4px;
+    border: 1px solid #30353e;
+    background: #1d2026;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #8f97a5;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  .va-gang-btn.on {
+    border-color: #c89b54;
+    background: rgba(200, 155, 84, 0.14);
+    color: #ebd09c;
+  }
+
+  /* Row 2: Sidechain + Color + Output / Workflow */
+  .va-row2 {
+    display: grid;
+    grid-template-columns: 1.55fr 0.7fr 1.25fr;
+    background: #181a1e;
+  }
+  .va-section {
+    padding: 13px 16px 15px;
+    border-right: 1px solid #262a31;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .va-section:last-child { border-right: none; }
+  .va-sec-label {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 9.5px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #7c8390;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .va-sc-body {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .va-sc-plot {
+    width: 102px;
+    height: 62px;
+    background: #121417;
+    border: 1px solid #262a31;
+    border-radius: 4px;
+    flex-shrink: 0;
+  }
+  .va-sc-switches {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-left: auto;
+  }
+  .va-output-body {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+  }
+  .va-output-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    flex: 1;
+  }
+  .va-lm-btn {
+    position: relative;
+    overflow: hidden;
+    height: 30px;
+    border-radius: 4px;
+    border: 1px solid #353b45;
+    background: #20242b;
+    color: #dce0e7;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10.5px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  .va-lm-btn:hover { border-color: #c89b54; }
+  .va-lm-progress {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    background: rgba(200, 155, 84, 0.25);
+    pointer-events: none;
+    transition: width 80ms linear;
+  }
+
+  /* Variant A Drawer */
+  .va-drawer {
+    background: #121417;
+    border-top: 1px solid #2e333c;
+    overflow: hidden;
+    max-height: 0;
+    opacity: 0;
+    transition: max-height 240ms var(--ease-out), opacity 180ms var(--ease-out);
+  }
+  .va-drawer.open {
+    max-height: 150px;
+    opacity: 1;
+  }
+  .va-drawer-inner {
+    padding: 14px 16px;
+    display: grid;
+    grid-template-columns: 1.15fr 1.15fr 1fr 1.6fr;
+    gap: 16px;
+    align-items: center;
+  }
+  .va-drawer-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    border-right: 1px solid #22262d;
+    padding-right: 14px;
+  }
+  .va-drawer-cell:last-child { border-right: none; padding-right: 0; }
+  .va-drawer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 9.5px;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: #828a97;
+  }
+  .va-lock-btn {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 9.5px;
+    padding: 2px 6px;
+    border-radius: 3px;
+    border: 1px solid #2e333c;
+    color: #7c8390;
+  }
+  .va-lock-btn.locked {
+    border-color: rgba(200, 155, 84, 0.55);
+    color: #e7c68c;
+    background: rgba(200, 155, 84, 0.1);
+  }
+  .va-seed-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .va-seed-input {
+    width: 72px;
+    background: #1b1e23;
+    border: 1px solid #30353e;
+    border-radius: 4px;
+    color: #e4e7ec;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    padding: 4px 7px;
+    text-align: center;
+  }
+  .va-os-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .va-latency-chip {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    color: #c89b54;
+  }
+
+  .va-shell .knob-label { color: #8c94a1; }
+  .va-shell .knob-val { color: #dce0e8; }
+  .va-shell .knob-input { background: #121417; color: #f0f2f5; border: 1px solid #c89b54; }
+
+
+  /* =========================================================================
+     VARIANT B — "ALABASTER LAB" (Tactile Daylight Mastering Instrument)
+     Chassis: #E6E8EB | Well: #D8DCE1 | Card: #F4F5F7 | Ink: #1B1E23
+     Cobalt Technical Blue: #2B5B84 | Needle Vermilion: #C2452D
+     ========================================================================= */
+  .vb-shell {
+    width: 1020px;
+    background: #e6e8eb;
+    color: #1b1e23;
+    border: 1px solid #b9c0c8;
+    border-radius: 10px;
+    box-shadow: 0 24px 60px rgba(15, 23, 35, 0.22), inset 0 1px 0 rgba(255,255,255,0.85);
+    overflow: hidden;
+    font-family: 'IBM Plex Sans', 'Segoe UI', sans-serif;
+  }
+  .vb-shell.bypassed .vb-body {
+    opacity: 0.55;
+    filter: grayscale(0.45);
+    transition: opacity 180ms var(--ease-out), filter 180ms var(--ease-out);
+  }
+  .vb-body {
+    transition: opacity 180ms var(--ease-out), filter 180ms var(--ease-out);
+  }
+
+  .vb-topbar {
+    height: 46px;
+    background: #dde0e5;
+    border-bottom: 1px solid #c3c9d1;
+    padding: 0 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .vb-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .vb-dot-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 5px);
+    gap: 3px;
+  }
+  .vb-dot-grid span {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #1b1e23;
+  }
+  .vb-dot-grid span:nth-child(2) { background: #c2452d; }
+  .vb-wordmark {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+    color: #15181c;
+  }
+  .vb-model-no {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 10px;
+    color: #5b636f;
+    padding-left: 8px;
+    border-left: 1px solid #bac1ca;
+  }
+  .vb-preset-bar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    background: #f4f5f7;
+    border: 1px solid #bfc6cf;
+    border-radius: 5px;
+    padding: 2px 4px;
+    box-shadow: inset 0 1px 2px rgba(0,0,0,0.04);
+  }
+  .vb-preset-select {
+    background: transparent;
+    border: none;
+    color: #1b1e23;
+    font-family: 'IBM Plex Sans', sans-serif;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 3px 8px;
+    min-width: 152px;
+    cursor: pointer;
+  }
+  .vb-btn {
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 4px;
+    border: 1px solid #bcc3cc;
+    background: #f2f4f6;
+    color: #363c46;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 10.5px;
+    font-weight: 500;
+    box-shadow: 0 1px 0 rgba(255,255,255,0.7);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .vb-btn:hover { background: #ffffff; border-color: #9ba5b2; color: #111317; }
+  .vb-btn.on-blue {
+    background: #2b5b84;
+    border-color: #214869;
+    color: #f6f8fa;
+    box-shadow: inset 0 1px 2px rgba(0,0,0,0.2);
+  }
+  .vb-btn.on-red {
+    background: #c2452d;
+    border-color: #9c3420;
+    color: #ffffff;
+  }
+  .vb-btn.on-dark {
+    background: #22262c;
+    border-color: #15181c;
+    color: #ffffff;
+  }
+  .vb-seg {
+    display: inline-flex;
+    background: #cfd5dc;
+    border: 1px solid #b7bfc9;
+    border-radius: 5px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .vb-seg button {
+    height: 22px;
+    padding: 0 9px;
+    border-radius: 3px;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 10px;
+    font-weight: 500;
+    color: #4d5561;
+  }
+  .vb-seg button.on {
+    background: #f7f8fa;
+    color: #15181c;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.1);
+  }
+  .vb-seg button.on-blue {
+    background: #2b5b84;
+    color: #ffffff;
+  }
+
+  /* Variant B Top Meter Bay: Twin Physical Vector VU/GR + Rolling GR Strip */
+  .vb-meter-bay {
+    display: grid;
+    grid-template-columns: 450px 1fr;
+    gap: 14px;
+    padding: 14px 18px;
+    background: #d8dce1;
+    border-bottom: 1px solid #c1c7d0;
+  }
+  .vb-vu-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .vb-vu-bezel {
+    background: #f8f9fa;
+    border: 1px solid #aeb6c1;
+    border-radius: 6px;
+    padding: 8px 10px 6px;
+    box-shadow: inset 0 2px 6px rgba(15, 23, 35, 0.08), 0 1px 0 rgba(255,255,255,0.6);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .vb-vu-top {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 9.5px;
+    font-weight: 600;
+    color: #545d69;
+    margin-bottom: 2px;
+  }
+  .vb-vu-top .gr-readout {
+    color: #c2452d;
+  }
+  .vb-history-well {
+    background: #f5f6f8;
+    border: 1px solid #b5bdc7;
+    border-radius: 6px;
+    padding: 8px 12px;
+    box-shadow: inset 0 2px 5px rgba(15, 23, 35, 0.06);
+    display: flex;
+    flex-direction: column;
+  }
+  .vb-history-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #59626f;
+    margin-bottom: 4px;
+  }
+  .vb-history-well canvas {
+    width: 100%;
+    height: 102px;
+    display: block;
+  }
+
+  /* Variant B Row 1: Smart Gang-Collapse Mastering Strip */
+  .vb-core-strip {
+    padding: 16px 18px 14px;
+    background: #e6e8eb;
+    border-bottom: 1px solid #c5cbd3;
+  }
+  .vb-strip-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+  .vb-strip-title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: #464e5a;
+  }
+  .vb-gang-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 4px;
+    border: 1px solid #b4bcc6;
+    background: #f3f5f7;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 10px;
+    font-weight: 600;
+    color: #3b424d;
+  }
+  .vb-gang-pill.on {
+    background: #2b5b84;
+    border-color: #214869;
+    color: #ffffff;
+  }
+  .vb-unified-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr 1.65fr 1fr;
+    gap: 14px;
+    align-items: center;
+    background: #f4f5f7;
+    border: 1px solid #c6ccd4;
+    border-radius: 7px;
+    padding: 14px 16px;
+  }
+  .vb-split-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .vb-split-row {
+    display: grid;
+    grid-template-columns: 62px 1fr 1fr 1fr 1.65fr 1fr;
+    gap: 10px;
+    align-items: center;
+    background: #f4f5f7;
+    border: 1px solid #c6ccd4;
+    border-radius: 7px;
+    padding: 10px 14px;
+  }
+  .vb-ch-badge {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: #2b5b84;
+    border-right: 1px solid #d4d9e0;
+    padding-right: 8px;
+    text-align: center;
+  }
+  .vb-time-box {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 7px;
+    background: #eaedf1;
+    border: 1px solid #cdd3db;
+    border-radius: 6px;
+    padding: 8px 10px;
+  }
+  .vb-time-pills {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 3px;
+    width: 100%;
+  }
+  .vb-time-pill {
+    height: 21px;
+    border-radius: 3px;
+    border: 1px solid #c3c9d1;
+    background: #f7f8fa;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 9.5px;
+    font-weight: 600;
+    color: #4c5562;
+  }
+  .vb-time-pill:hover { border-color: #8f9aa8; color: #15181c; }
+  .vb-time-pill.on {
+    background: #1b1e23;
+    border-color: #1b1e23;
+    color: #ffffff;
+  }
+  .vb-time-pill.on-var {
+    background: #2b5b84;
+    border-color: #214869;
+    color: #ffffff;
+  }
+  .vb-var-inline {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    padding-top: 4px;
+    border-top: 1px solid #cfd5dd;
+  }
+  .vb-range {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 4px;
+    background: #c1c8d1;
+    border-radius: 2px;
+  }
+  .vb-range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #2b5b84;
+    border: 2px solid #f4f5f7;
+    cursor: pointer;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.25);
+  }
+
+  /* Variant B Row 2: Tactile Mastering Utility Strip */
+  .vb-util-row {
+    display: grid;
+    grid-template-columns: 1.05fr 1.45fr 1.15fr;
+    gap: 12px;
+    padding: 12px 18px 16px;
+    background: #e1e4e8;
+  }
+  .vb-card {
+    background: #f4f5f7;
+    border: 1px solid #c5cbd4;
+    border-radius: 7px;
+    padding: 11px 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .vb-card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: #5b6370;
+  }
+  .vb-card-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  /* Variant B Drawer (Maintenance Hatch) */
+  .vb-drawer {
+    background: #d5d9df;
+    border-top: 1px solid #b7bfc9;
+    max-height: 0;
+    opacity: 0;
+    overflow: hidden;
+    transition: max-height 240ms var(--ease-out), opacity 180ms var(--ease-out);
+  }
+  .vb-drawer.open {
+    max-height: 155px;
+    opacity: 1;
+  }
+  .vb-drawer-inner {
+    padding: 13px 18px;
+    display: grid;
+    grid-template-columns: 1.1fr 1.1fr 1fr 1.65fr;
+    gap: 14px;
+    align-items: center;
+  }
+  .vb-hatch-cell {
+    background: #e8ebef;
+    border: 1px solid #bcc3cd;
+    border-radius: 6px;
+    padding: 9px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .vb-shell .knob-label { color: #525a66; }
+  .vb-shell .knob-val { color: #1b1e23; font-weight: 600; }
+  .vb-shell .knob-input { background: #ffffff; color: #1b1e23; border: 1px solid #2b5b84; }
+
+
+  /* =========================================================================
+     VARIANT C — "OBSIDIAN STUDIO" (Warm Carbon Left-to-Right Signal-Flow)
+     Chassis: #121211 | Surface: #1C1B19 | Seam: #2E2C28 | Ivory: #ECE8DF
+     Champagne Filament: #D1A763 | Studio Sage: #6E9478
+     ========================================================================= */
+  .vc-shell {
+    width: 1040px;
+    background: #121211;
+    color: #ece8df;
+    border: 1px solid #2c2a26;
+    border-radius: 9px;
+    box-shadow: 0 32px 80px rgba(0,0,0,0.72), inset 0 1px 0 rgba(255,244,225,0.05);
+    overflow: hidden;
+    font-family: 'Plus Jakarta Sans', 'Segoe UI', sans-serif;
+  }
+  .vc-shell.bypassed .vc-flow {
+    opacity: 0.54;
+    filter: saturate(0.3);
+    transition: opacity 180ms var(--ease-out), filter 180ms var(--ease-out);
+  }
+  .vc-flow {
+    transition: opacity 180ms var(--ease-out), filter 180ms var(--ease-out);
+  }
+
+  .vc-topbar {
+    height: 46px;
+    background: #0e0e0d;
+    border-bottom: 1px solid #262420;
+    padding: 0 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .vc-brand {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+  }
+  .vc-wordmark {
+    font-family: 'Space Grotesk', sans-serif;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: 0.24em;
+    color: #f3efe6;
+  }
+  .vc-tagline {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 9.5px;
+    letter-spacing: 0.12em;
+    color: #847e73;
+    text-transform: uppercase;
+  }
+  .vc-pill {
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: 1px solid #302d28;
+    background: #1a1917;
+    color: #a69f93;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .vc-pill:hover { border-color: #4d483f; color: #f3efe6; }
+  .vc-pill.on-gold {
+    border-color: #d1a763;
+    background: rgba(209, 167, 99, 0.14);
+    color: #ebd09d;
+  }
+  .vc-pill.on-sage {
+    border-color: #6e9478;
+    background: rgba(110, 148, 120, 0.16);
+    color: #a9cdb3;
+  }
+  .vc-pill.on-ivory {
+    border-color: #d9d3c7;
+    background: #2b2925;
+    color: #ffffff;
+  }
+  .vc-preset-pill {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    background: #181715;
+    border: 1px solid #2e2c27;
+    border-radius: 999px;
+    padding: 2px 8px;
+  }
+  .vc-preset-select {
+    background: transparent;
+    border: none;
+    color: #ece8df;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 2px 6px;
+    min-width: 146px;
+    cursor: pointer;
+  }
+  .vc-preset-select option { background: #181715; color: #ece8df; }
+
+  /* Variant C 3-Stage Signal Flow */
+  .vc-flow {
+    display: grid;
+    grid-template-columns: 186px 1fr 202px;
+    min-height: 410px;
+  }
+  .vc-stage {
+    padding: 15px 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .vc-stage-in {
+    background: #161513;
+    border-right: 1px solid #272521;
+  }
+  .vc-stage-core {
+    background: #121211;
+    padding: 14px 18px;
+  }
+  .vc-stage-out {
+    background: #161513;
+    border-left: 1px solid #272521;
+  }
+  .vc-stage-eyebrow {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 9.5px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: #7f796e;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 6px;
+    border-bottom: 1px solid #25231f;
+  }
+  .vc-vmeter-wrap {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex: 1;
+  }
+  .vc-vmeters {
+    display: flex;
+    gap: 4px;
+    height: 156px;
+    padding: 4px;
+    background: #0e0e0d;
+    border: 1px solid #25231f;
+    border-radius: 4px;
+  }
+  .vc-vbar {
+    width: 7px;
+    height: 100%;
+    background: #1d1c1a;
+    border-radius: 2px;
+    position: relative;
+    overflow: hidden;
+  }
+  .vc-vbar-fill {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: linear-gradient(0deg, #5d6e62 0%, #8ea894 68%, #d1a763 100%);
+    height: 0%;
+    transition: height 45ms linear;
+  }
+
+  /* Panoramic Center Meter Window */
+  .vc-pano {
+    background: #0c0c0b;
+    border: 1px solid #282622;
+    border-radius: 7px;
+    padding: 10px 14px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .vc-gr-bars {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 12px;
+  }
+  .vc-gr-side {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .vc-gr-track {
+    height: 8px;
+    background: #1a1917;
+    border-radius: 999px;
+    overflow: hidden;
+    position: relative;
+  }
+  .vc-gr-fill-left {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    background: linear-gradient(270deg, #d1a763, #b57b42);
+    border-radius: 999px;
+    transition: width 45ms linear;
+  }
+  .vc-gr-fill-right {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    background: linear-gradient(90deg, #d1a763, #b57b42);
+    border-radius: 999px;
+    transition: width 45ms linear;
+  }
+  .vc-gr-center-readout {
+    text-align: center;
+    min-width: 78px;
+  }
+  .vc-gr-big {
+    font-family: 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 16px;
+    font-weight: 600;
+    color: #e6c281;
+    line-height: 1.1;
+  }
+  .vc-gr-sub {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 8.5px;
+    letter-spacing: 0.12em;
+    color: #7c766b;
+    text-transform: uppercase;
+  }
+  .vc-pano canvas {
+    width: 100%;
+    height: 86px;
+    display: block;
+  }
+
+  /* Core Controls inside Stage 2 */
+  .vc-core-row1 {
+    display: grid;
+    grid-template-columns: 1fr 1.35fr 1fr;
+    gap: 12px;
+    align-items: center;
+    background: #181715;
+    border: 1px solid #292723;
+    border-radius: 7px;
+    padding: 12px 14px;
+  }
+  .vc-ch-pair {
+    display: flex;
+    justify-content: space-around;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .vc-time-matrix {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    border-left: 1px solid #282622;
+    border-right: 1px solid #282622;
+    padding: 0 12px;
+  }
+  .vc-time-grid {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 4px;
+  }
+  .vc-tbtn {
+    height: 22px;
+    border-radius: 4px;
+    border: 1px solid #2f2d28;
+    background: #141312;
+    color: #8f897e;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 9.5px;
+    font-weight: 500;
+  }
+  .vc-tbtn:hover { border-color: #504b42; color: #ece8df; }
+  .vc-tbtn.on {
+    background: rgba(209, 167, 99, 0.18);
+    border-color: #d1a763;
+    color: #f2d9a8;
+  }
+  .vc-core-row2 {
+    display: grid;
+    grid-template-columns: 0.95fr 1.45fr;
+    gap: 10px;
+  }
+  .vc-subbox {
+    background: #181715;
+    border: 1px solid #282622;
+    border-radius: 7px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  /* Variant C Drawer */
+  .vc-drawer {
+    background: #0d0d0c;
+    border-top: 1px solid #2b2925;
+    max-height: 0;
+    opacity: 0;
+    overflow: hidden;
+    transition: max-height 240ms var(--ease-out), opacity 180ms var(--ease-out);
+  }
+  .vc-drawer.open { max-height: 155px; opacity: 1; }
+  .vc-drawer-inner {
+    padding: 13px 18px;
+    display: grid;
+    grid-template-columns: 1.1fr 1.2fr 1fr 1.6fr;
+    gap: 16px;
+    align-items: center;
+  }
+
+  .vc-shell .knob-label { color: #8c867b; }
+  .vc-shell .knob-val { color: #ece8df; }
+  .vc-shell .knob-input { background: #0c0c0b; color: #f3efe6; border: 1px solid #d1a763; }
+
+  /* =========================================================================
+     FLOATING BOTTOM PROTOTYPE SWITCHER (per prototype skill spec)
+     ========================================================================= */
+  .proto-dock {
+    position: fixed;
+    bottom: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 9999;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: rgba(18, 20, 24, 0.94);
+    backdrop-filter: blur(12px);
+    color: #eef1f5;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    padding: 6px 10px;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+    font-family: 'JetBrains Mono', 'Cascadia Mono', monospace;
+    font-size: 11px;
+  }
+  .dock-nav {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .dock-arrow {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.08);
+    color: #eef1f5;
+    display: grid;
+    place-items: center;
+    font-size: 13px;
+  }
+  .dock-arrow:hover { background: rgba(255, 255, 255, 0.18); }
+  .dock-label {
+    min-width: 228px;
+    text-align: center;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: #ffffff;
+  }
+  .dock-divider {
+    width: 1px;
+    height: 18px;
+    background: rgba(255, 255, 255, 0.15);
+  }
+  .dock-select {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 999px;
+    color: #e4e8ee;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10.5px;
+    padding: 4px 10px;
+    cursor: pointer;
+  }
+  .dock-select option { background: #16181c; color: #eef1f5; }
+  .dock-scale-group {
+    display: flex;
+    gap: 2px;
+  }
+  .dock-scale-btn {
+    padding: 4px 7px;
+    border-radius: 999px;
+    color: #9ba3b0;
+    font-size: 10px;
+  }
+  .dock-scale-btn:hover { color: #ffffff; }
+  .dock-scale-btn.on {
+    background: #eef1f5;
+    color: #111317;
+    font-weight: 600;
+  }
+
+  /* Live state readout pill */
+  .proto-state-strip {
+    width: 100%;
+    max-width: 1040px;
+    margin-top: 16px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10.5px;
+    opacity: 0.72;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px 18px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+    }
+  }
+</style>
+</head>
+<body>
+
+<div class="proto-header">
+  <div class="proto-title">
+    <span class="proto-badge">Prototype · Ticket 09</span>
+    <span id="proto-subtitle">Variant A — Precision Slate (Architectural Telemetry Console)</span>
+  </div>
+  <div class="proto-hint">Drag knobs · Shift=fine · Double-click=type value · Alt-click=reset · ←/→ switch variant</div>
+</div>
+
+<div class="plugin-stage" id="plugin-stage">
+  <div id="app"></div>
+</div>
+
+<div class="proto-state-strip" id="state-strip"></div>
+
+<!-- Floating Prototype Switcher Bar -->
+<div class="proto-dock" role="region" aria-label="Prototype Variant Switcher">
+  <div class="dock-nav">
+    <button class="dock-arrow" id="btn-prev" title="Previous variant (←)">←</button>
+    <div class="dock-label" id="dock-label">A (Precision Slate)</div>
+    <button class="dock-arrow" id="btn-next" title="Next variant (→)">→</button>
+  </div>
+  <div class="dock-divider"></div>
+  <select class="dock-select" id="sim-source" title="Simulated studio audio source">
+    <option value="mixbus">Audio: Mix Bus</option>
+    <option value="drums">Audio: Drum Bus</option>
+    <option value="vocal">Audio: Lead Vocal</option>
+    <option value="burst">Audio: Step Transients</option>
+    <option value="silent">Audio: Silence (Decay)</option>
+  </select>
+  <div class="dock-divider"></div>
+  <div class="dock-scale-group" title="Preview Ticket 09 vector scale">
+    <button class="dock-scale-btn" data-scale="0.75">75%</button>
+    <button class="dock-scale-btn on" data-scale="1">100%</button>
+    <button class="dock-scale-btn" data-scale="1.2">120%</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  // ===========================================================================
+  // 1. TIME CONSTANT TABLE & FACTORY PRESETS (exact Ticket 09 / Spec v1 schema)
+  // ===========================================================================
+  const TIME_MODES = [
+    { id: '1',    atkMin: 0.2, atkMax: 0.2,  relMin: 300,  relMax: 300,   kind: 'Fixed', isVar: false },
+    { id: '2',    atkMin: 0.2, atkMax: 0.2,  relMin: 800,  relMax: 800,   kind: 'Fixed', isVar: false },
+    { id: '3',    atkMin: 0.4, atkMax: 0.4,  relMin: 2000, relMax: 2000,  kind: 'Fixed', isVar: false },
+    { id: '4',    atkMin: 0.8, atkMax: 0.8,  relMin: 5000, relMax: 5000,  kind: 'Fixed', isVar: false },
+    { id: '5',    atkMin: 0.4, atkMax: 0.4,  relMin: 2000, relMax: 10000, kind: 'Prog-Dep', isVar: false },
+    { id: '6',    atkMin: 0.2, atkMax: 0.2,  relMin: 300,  relMax: 25000, kind: 'Prog-Dep', isVar: false },
+    { id: 'VAR1', atkMin: 0.1, atkMax: 4.5,  relMin: 30,   relMax: 1200,  kind: 'Variable', isVar: true },
+    { id: 'VAR2', atkMin: 0.2, atkMax: 9.0,  relMin: 50,   relMax: 2400,  kind: 'Variable', isVar: true },
+    { id: 'VAR3', atkMin: 0.4, atkMax: 18.0, relMin: 110,  relMax: 4800,  kind: 'Variable', isVar: true },
+    { id: 'VAR4', atkMin: 0.8, atkMax: 36.0, relMin: 200,  relMax: 9600,  kind: 'Variable', isVar: true },
+  ];
+
+  const PRESETS = {
+    'Init': {
+      ch1: { input: 0, threshold: 0, bias: 5.0, time: 0, attack: 0.5, release: 0.5, output: 0 },
+      ch2: { input: 0, threshold: 0, bias: 5.0, time: 0, attack: 0.5, release: 0.5, output: 0 },
+      controlGang: true, topology: 'L/R', detectorLink: 100, thdColor: 100,
+      sidechainHpf: 0, sidechainTilt: 0, tap: 'Feedback', source: 'Internal', listen: false,
+      mix: 100, autoGain: false, delta: false, bypass: false, balance: 0,
+      calibration: -18, unitSeed: 0
+    },
+    'Mix Bus Glue': {
+      ch1: { input: 3, threshold: 4.9, bias: 5.6, time: 1, attack: 0.5, release: 0.5, output: 1.8 },
+      ch2: { input: 3, threshold: 4.9, bias: 5.6, time: 1, attack: 0.5, release: 0.5, output: 1.8 },
+      controlGang: true, topology: 'L/R', detectorLink: 100, thdColor: 105,
+      sidechainHpf: 90, sidechainTilt: -1.0, tap: 'Feedback', source: 'Internal', listen: false,
+      mix: 100, autoGain: true, delta: false, bypass: false, balance: 0,
+      calibration: -18, unitSeed: 104
+    },
+    'Drum Bus Punch': {
+      ch1: { input: 5, threshold: 5.8, bias: 4.2, time: 7, attack: 0.68, release: 0.24, output: 2.8 },
+      ch2: { input: 5, threshold: 5.8, bias: 4.2, time: 7, attack: 0.68, release: 0.24, output: 2.8 },
+      controlGang: true, topology: 'L/R', detectorLink: 85, thdColor: 135,
+      sidechainHpf: 120, sidechainTilt: 1.5, tap: 'Feed-Forward', source: 'Internal', listen: false,
+      mix: 72, autoGain: false, delta: false, bypass: false, balance: 18,
+      calibration: -16, unitSeed: 407
+    },
+    'Vocal Smooth': {
+      ch1: { input: 3, threshold: 4.8, bias: 6.4, time: 4, attack: 0.4, release: 0.5, output: 2.5 },
+      ch2: { input: 3, threshold: 4.8, bias: 6.4, time: 4, attack: 0.4, release: 0.5, output: 2.5 },
+      controlGang: true, topology: 'L/R', detectorLink: 100, thdColor: 115,
+      sidechainHpf: 140, sidechainTilt: 2.2, tap: 'Feedback', source: 'Internal', listen: false,
+      mix: 100, autoGain: true, delta: false, bypass: false, balance: 0,
+      calibration: -18, unitSeed: 220
+    },
+    'Parallel Smash': {
+      ch1: { input: 9, threshold: 8.2, bias: 7.4, time: 0, attack: 0.2, release: 0.2, output: 5.2 },
+      ch2: { input: 9, threshold: 8.2, bias: 7.4, time: 0, attack: 0.2, release: 0.2, output: 5.2 },
+      controlGang: true, topology: 'L/R', detectorLink: 100, thdColor: 175,
+      sidechainHpf: 80, sidechainTilt: 0.0, tap: 'Feed-Forward', source: 'Internal', listen: false,
+      mix: 34, autoGain: false, delta: false, bypass: false, balance: -32,
+      calibration: -14, unitSeed: 812
+    },
+    'M/S Width': {
+      ch1: { input: 2, threshold: 4.6, bias: 5.2, time: 2, attack: 0.5, release: 0.5, output: 1.5 },
+      ch2: { input: 3, threshold: 2.8, bias: 4.0, time: 5, attack: 0.5, release: 0.5, output: 2.4 },
+      controlGang: false, topology: 'M/S', detectorLink: 22, thdColor: 110,
+      sidechainHpf: 110, sidechainTilt: -1.5, tap: 'Feedback', source: 'Internal', listen: false,
+      mix: 100, autoGain: false, delta: false, bypass: false, balance: 8,
+      calibration: -18, unitSeed: 519
+    }
+  };
+
+  // ===========================================================================
+  // 2. SHARED REACTIVE STATE (persists seamlessly across Variants A / B / C)
+  // ===========================================================================
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+
+  let state = {
+    preset: 'Mix Bus Glue',
+    ...clone(PRESETS['Mix Bus Glue']),
+    calibration: -18.0,
+    calibrationLock: true,
+    unitSeed: 0,
+    seedLock: true,
+    liveOversampling: '2x',
+    renderOversampling: '4x',
+    phaseMode: 'Min-Phase',
+    drawerOpen: false,
+    abSlot: 'A',
+    slotA: null,
+    slotB: null,
+    undoStack: [],
+    redoStack: [],
+    levelMatchActive: false,
+    levelMatchProgress: 0,
+    levelMatchNote: '',
+    simSource: 'mixbus',
+    scale: 1,
+    vcTimeCh: 'ch1'
+  };
+  state.slotA = extractParams(state);
+  state.slotB = clone(PRESETS['Drum Bus Punch']);
+
+  function extractParams(s) {
+    return clone({
+      ch1: s.ch1, ch2: s.ch2, controlGang: s.controlGang, topology: s.topology,
+      detectorLink: s.detectorLink, thdColor: s.thdColor, sidechainHpf: s.sidechainHpf,
+      sidechainTilt: s.sidechainTilt, tap: s.tap, source: s.source, listen: s.listen,
+      mix: s.mix, autoGain: s.autoGain, delta: s.delta, bypass: s.bypass, balance: s.balance
+    });
+  }
+
+  function pushUndo() {
+    state.undoStack.push(extractParams(state));
+    if (state.undoStack.length > 40) state.undoStack.shift();
+    state.redoStack = [];
+  }
+
+  function applyParams(p) {
+    Object.assign(state, clone(p));
+    if (state.abSlot === 'A') state.slotA = extractParams(state);
+    else state.slotB = extractParams(state);
+  }
+
+  function setChannelParam(chKey, param, val, recordUndo = false) {
+    if (recordUndo) pushUndo();
+    state[chKey][param] = val;
+    if (state.controlGang) {
+      const other = chKey === 'ch1' ? 'ch2' : 'ch1';
+      state[other][param] = val;
+    }
+    syncSlot();
+  }
+
+  function setGlobalParam(key, val, recordUndo = true) {
+    if (recordUndo) pushUndo();
+    state[key] = val;
+    syncSlot();
+  }
+
+  function syncSlot() {
+    if (state.abSlot === 'A') state.slotA = extractParams(state);
+    else state.slotB = extractParams(state);
+  }
+
+  function loadPreset(name) {
+    const p = PRESETS[name];
+    if (!p) return;
+    pushUndo();
+    const prevCal = state.calibration;
+    const prevSeed = state.unitSeed;
+    state.preset = name;
+    Object.assign(state, clone(p));
+    if (state.calibrationLock) state.calibration = prevCal;
+    if (state.seedLock) state.unitSeed = prevSeed;
+    syncSlot();
+    render();
+  }
+
+  function toggleAB() {
+    if (state.abSlot === 'A') {
+      state.slotA = extractParams(state);
+      state.abSlot = 'B';
+      Object.assign(state, clone(state.slotB));
+    } else {
+      state.slotB = extractParams(state);
+      state.abSlot = 'A';
+      Object.assign(state, clone(state.slotA));
+    }
+    render();
+  }
+
+  function copyAB() {
+    if (state.abSlot === 'A') state.slotB = extractParams(state);
+    else state.slotA = extractParams(state);
+    state.levelMatchNote = `Copied ${state.abSlot}→${state.abSlot === 'A' ? 'B' : 'A'}`;
+    render();
+    setTimeout(() => { state.levelMatchNote = ''; updateStateStrip(); }, 1800);
+  }
+
+  function undo() {
+    if (!state.undoStack.length) return;
+    state.redoStack.push(extractParams(state));
+    applyParams(state.undoStack.pop());
+    render();
+  }
+
+  function redo() {
+    if (!state.redoStack.length) return;
+    state.undoStack.push(extractParams(state));
+    applyParams(state.redoStack.pop());
+    render();
+  }
+
+  // One-shot 3-second Level-Match simulation
+  let lmTimer = null;
+  function triggerLevelMatch() {
+    if (state.levelMatchActive) return;
+    pushUndo();
+    state.levelMatchActive = true;
+    state.levelMatchProgress = 0;
+    state.levelMatchNote = 'Measuring K-weighted LUFS (3.0s)...';
+    render();
+    const start = performance.now();
+    const duration = 2200; // snappy 2.2s demo of the 3s measurement
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / duration);
+      state.levelMatchProgress = t;
+      const bar = document.querySelector('.lm-progress-bar');
+      if (bar) bar.style.width = `${Math.round(t * 100)}%`;
+      if (t < 1) {
+        lmTimer = requestAnimationFrame(step);
+      } else {
+        state.levelMatchActive = false;
+        state.levelMatchProgress = 0;
+        const avgGr = (sim.gr1 + sim.gr2) * 0.5;
+        const trim1 = clamp(+(avgGr * 0.78 - state.ch1.input * 0.45).toFixed(2), -18, 18);
+        const trim2 = clamp(+(avgGr * 0.78 - state.ch2.input * 0.45).toFixed(2), -18, 18);
+        state.ch1.output = trim1;
+        state.ch2.output = state.controlGang ? trim1 : trim2;
+        state.levelMatchNote = `Matched (${trim1 >= 0 ? '+' : ''}${trim1.toFixed(1)} dB trim)`;
+        syncSlot();
+        render();
+        setTimeout(() => { state.levelMatchNote = ''; updateStateStrip(); }, 2800);
+      }
+    };
+    lmTimer = requestAnimationFrame(step);
+  }
+
+  function getLatencyLabel() {
+    if (state.liveOversampling === 'Off') return '0 smp (0.00 ms)';
+    if (state.phaseMode === 'Linear-Phase') return '64 smp (1.33 ms)';
+    return state.liveOversampling === '2x' ? '4 smp (0.08 ms)' : '5 smp (0.10 ms)';
+  }
+
+  function formatVarAttack(ch) {
+    const mode = TIME_MODES[ch.time];
+    const ms = mode.atkMin + (mode.atkMax - mode.atkMin) * ch.attack;
+    return `${ms.toFixed(1)} ms`;
+  }
+  function formatVarRelease(ch) {
+    const mode = TIME_MODES[ch.time];
+    const ms = mode.relMin + (mode.relMax - mode.relMin) * ch.release;
+    return ms >= 1000 ? `${(ms / 1000).toFixed(2)} s` : `${Math.round(ms)} ms`;
+  }
+  function getTimeSummary(ch) {
+    const m = TIME_MODES[ch.time];
+    if (m.isVar) return `${m.id} · ${formatVarAttack(ch)} / ${formatVarRelease(ch)}`;
+    const r = m.relMin === m.relMax
+      ? (m.relMin >= 1000 ? `${(m.relMin/1000).toFixed(1)}s` : `${m.relMin}ms`)
+      : `${(m.relMin/1000).toFixed(1)}–${(m.relMax/1000).toFixed(0)}s`;
+    return `TC ${m.id} · ${m.atkMin}ms / ${r}`;
+  }
+
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+  // ===========================================================================
+  // 3. REAL-TIME 60Hz VARIABLE-MU AUDIO & METERING SIMULATOR
+  // ===========================================================================
+  const HISTORY_LEN = 180;
+  const sim = {
+    t: 0,
+    inVu1: -24, inVu2: -24,
+    outVu1: -24, outVu2: -24,
+    gr1: 0, gr2: 0,
+    peakGr: 0,
+    hist1: new Float32Array(HISTORY_LEN),
+    hist2: new Float32Array(HISTORY_LEN),
+    env1: 0, env2: 0,
+    inLufs: -18.0, outLufs: -18.0
+  };
+
+  function stepSimulation(dt) {
+    sim.t += dt;
+    const t = sim.t;
+
+    // Synthesize musical dynamics per selected source
+    let raw1 = -48, raw2 = -48;
+    if (state.simSource === 'mixbus') {
+      const beat = (t * 2.0) % 1;
+      const kick = Math.exp(-beat * 14) * 9.5;
+      const snare = Math.exp(-(((t * 2.0 + 0.5) % 1)) * 18) * 7.2;
+      const swell = Math.sin(t * 0.9) * 2.2 + Math.sin(t * 2.7) * 1.4;
+      raw1 = -16.5 + kick + snare * 0.85 + swell + Math.sin(t * 11.3) * 0.8;
+      raw2 = -16.8 + kick * 0.96 + snare * 1.05 + swell * 0.9 + Math.cos(t * 9.7) * 1.1;
+    } else if (state.simSource === 'drums') {
+      const b1 = (t * 2.3) % 1;
+      const b2 = (t * 2.3 + 0.5) % 1;
+      const b3 = (t * 4.6 + 0.25) % 1;
+      raw1 = -20 + Math.exp(-b1 * 18) * 15 + Math.exp(-b2 * 22) * 12 + Math.exp(-b3 * 30) * 5;
+      raw2 = -20.5 + Math.exp(-b1 * 18) * 14 + Math.exp(-b2 * 20) * 13.5 + Math.exp(-b3 * 25) * 6.5;
+    } else if (state.simSource === 'vocal') {
+      const phrase = Math.max(0, Math.sin(t * 0.75) + 0.25);
+      const syll = Math.pow(Math.sin(t * 5.2) * 0.5 + 0.5, 1.8) * 7.5;
+      raw1 = -24 + phrase * 8 + syll;
+      raw2 = raw1 - 0.6 + Math.sin(t * 3.1) * 0.6;
+    } else if (state.simSource === 'burst') {
+      const phase = t % 3.2;
+      const on = phase < 1.3;
+      raw1 = on ? -7.5 : -54;
+      raw2 = on ? -8.5 : -54;
+    } else {
+      raw1 = -60; raw2 = -60;
+    }
+
+    // M/S stereo difference emulation
+    let ch1In = raw1 + state.ch1.input;
+    let ch2In = raw2 + state.ch2.input;
+    if (state.topology === 'M/S') {
+      const mid = (raw1 + raw2) * 0.5 + 1.5;
+      const side = (raw1 + raw2) * 0.5 - 4.8 + Math.sin(t * 3.8) * 2.4;
+      ch1In = mid + state.ch1.input;
+      ch2In = side + state.ch2.input;
+    }
+
+    // Calibration offset (-18 dBFS nominal)
+    const calBias = (-18 - state.calibration) * 0.55;
+    // Sidechain conditioning reduces low-end pump
+    const hpfAtten = state.sidechainHpf > 0 ? (state.sidechainHpf / 400) * (state.simSource === 'drums' ? 4.8 : 2.6) : 0;
+    const tiltShift = state.sidechainTilt * (state.simSource === 'vocal' ? 0.35 : -0.18);
+
+    const calcTargetGr = (inDb, ch) => {
+      if (state.bypass || state.listen || ch.threshold <= 0.01) return 0;
+      const drive = inDb + calBias - hpfAtten + tiltShift;
+      const threshDb = -4.0 - ch.threshold * 2.35 - (ch.bias - 5) * 0.65;
+      const over = drive - threshDb;
+      const knee = Math.max(2.0, 9.0 - ch.bias * 0.45);
+      const ffMult = state.tap === 'Feed-Forward' ? 1.28 : 1.0;
+      const slope = (0.34 + ch.bias * 0.048) * ffMult;
+      if (over <= -knee * 0.5) return 0;
+      if (over < knee * 0.5) {
+        const x = (over + knee * 0.5) / knee;
+        return clamp(x * x * knee * 0.5 * slope, 0, 22);
+      }
+      return clamp((over * slope) + (state.tap === 'Feedback' ? 0 : 0.4), 0, 22);
+    };
+
+    let tGr1 = calcTargetGr(ch1In, state.ch1);
+    let tGr2 = calcTargetGr(ch2In, state.ch2);
+
+    // Detector Link blend
+    const link = state.detectorLink / 100;
+    const maxGr = Math.max(tGr1, tGr2);
+    tGr1 = tGr1 * (1 - link) + maxGr * link;
+    tGr2 = tGr2 * (1 - link) + maxGr * link;
+
+    // Attack / Release ballistics per channel Time Constant
+    const smoothGr = (cur, target, ch) => {
+      const m = TIME_MODES[ch.time];
+      const atkMs = m.isVar ? (m.atkMin + (m.atkMax - m.atkMin) * ch.attack) : m.atkMin;
+      const relMs = m.isVar ? (m.relMin + (m.relMax - m.relMin) * ch.release) : (m.relMin + (m.relMax - m.relMin) * 0.25);
+      const atkCoef = clamp(dt / Math.max(0.018, atkMs * 0.004), 0.12, 0.85);
+      const relCoef = clamp(dt / Math.max(0.06, relMs * 0.00055), 0.015, 0.35);
+      return target > cur ? cur + (target - cur) * atkCoef : cur + (target - cur) * relCoef;
+    };
+
+    sim.gr1 = smoothGr(sim.gr1, tGr1, state.ch1);
+    sim.gr2 = smoothGr(sim.gr2, tGr2, state.ch2);
+    sim.peakGr = Math.max(sim.peakGr * 0.992, sim.gr1, sim.gr2);
+
+    const mixFrac = state.bypass ? 0 : state.mix / 100;
+    const autoMakeup1 = state.autoGain && !state.bypass ? (state.ch1.threshold * 0.52) : 0;
+    const autoMakeup2 = state.autoGain && !state.bypass ? (state.ch2.threshold * 0.52) : 0;
+
+    const out1 = state.bypass ? raw1 : (ch1In - sim.gr1 * mixFrac + state.ch1.output + autoMakeup1);
+    const out2 = state.bypass ? raw2 : (ch2In - sim.gr2 * mixFrac + state.ch2.output + autoMakeup2);
+
+    sim.inVu1 += (raw1 - sim.inVu1) * 0.18;
+    sim.inVu2 += (raw2 - sim.inVu2) * 0.18;
+    sim.outVu1 += (out1 - sim.outVu1) * 0.18;
+    sim.outVu2 += (out2 - sim.outVu2) * 0.18;
+    sim.inLufs += (((raw1 + raw2) * 0.5) - sim.inLufs) * 0.04;
+    sim.outLufs += (((out1 + out2) * 0.5) - sim.outLufs) * 0.04;
+
+    // Shift rolling GR history
+    sim.hist1.copyWithin(0, 1);
+    sim.hist2.copyWithin(0, 1);
+    sim.hist1[HISTORY_LEN - 1] = sim.gr1;
+    sim.hist2[HISTORY_LEN - 1] = sim.gr2;
+  }
+
+  // ===========================================================================
+  // 4. INTERACTIVE VECTOR ROTARY KNOB ENGINE (Drag, Wheel, Shift, Dbl-Click)
+  // ===========================================================================
+  const knobRegistry = new Map();
+
+  function buildKnobMarkup(cfg) {
+    const id = cfg.id;
+    knobRegistry.set(id, cfg);
+    const size = cfg.size || 54;
+    const norm = clamp((cfg.value - cfg.min) / (cfg.max - cfg.min), 0, 1);
+    const startDeg = -135;
+    const endDeg = 135;
+    const angle = startDeg + norm * (endDeg - startDeg);
+    const r = size * 0.42;
+    const cx = size / 2, cy = size / 2;
+
+    const polar = (deg, rad) => {
+      const a = (deg - 90) * Math.PI / 180;
+      return [cx + rad * Math.cos(a), cy + rad * Math.sin(a)];
+    };
+    const arcPath = (d1, d2, rad) => {
+      if (Math.abs(d2 - d1) < 0.1) return '';
+      const [x1, y1] = polar(d1, rad);
+      const [x2, y2] = polar(d2, rad);
+      const large = Math.abs(d2 - d1) > 180 ? 1 : 0;
+      const sweep = d2 > d1 ? 1 : 0;
+      return `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${rad.toFixed(2)} ${rad.toFixed(2)} 0 ${large} ${sweep} ${x2.toFixed(2)} ${y2.toFixed(2)}`;
+    };
+
+    const zeroNorm = cfg.bipolar ? clamp((0 - cfg.min) / (cfg.max - cfg.min), 0, 1) : 0;
+    const zeroDeg = startDeg + zeroNorm * (endDeg - startDeg);
+    const trackPath = arcPath(startDeg, endDeg, r + 4);
+    const valPath = cfg.bipolar
+      ? arcPath(Math.min(zeroDeg, angle), Math.max(zeroDeg, angle), r + 4)
+      : arcPath(startDeg, angle, r + 4);
+
+    // Optional detent ticks (e.g. 1 dB detents or 10 steps)
+    let ticksSvg = '';
+    const tickCount = cfg.ticks || 11;
+    for (let i = 0; i < tickCount; i++) {
+      const td = startDeg + (i / (tickCount - 1)) * (endDeg - startDeg);
+      const [tx1, ty1] = polar(td, r + 7.5);
+      const [tx2, ty2] = polar(td, r + (i === 0 || i === tickCount - 1 || (cfg.bipolar && i === Math.floor(tickCount/2)) ? 10.5 : 9.2));
+      ticksSvg += `<line x1="${tx1.toFixed(1)}" y1="${ty1.toFixed(1)}" x2="${tx2.toFixed(1)}" y2="${ty2.toFixed(1)}" stroke="${cfg.tickColor}" stroke-width="1" stroke-linecap="round" />`;
+    }
+
+    const [px1, py1] = polar(angle, r * 0.30);
+    const [px2, py2] = polar(angle, r * 0.84);
+    const gradId = `kg-${id}`;
+
+    const formatted = cfg.format ? cfg.format(cfg.value) : cfg.value.toFixed(1);
+
+    return `
+      <div class="knob-wrap" data-knob-wrap="${id}">
+        <div class="knob-control" data-knob-id="${id}" style="width:${size + 14}px;height:${size + 10}px;" title="${cfg.title || cfg.label} — Drag, Shift+Drag fine, Double-click to type, Alt+Click reset">
+          <svg width="${size + 14}" height="${size + 10}" viewBox="-7 -5 ${size + 14} ${size + 10}">
+            <defs>
+              <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="${cfg.capTop || cfg.bodyFill}" />
+                <stop offset="100%" stop-color="${cfg.capFill}" />
+              </linearGradient>
+            </defs>
+            ${ticksSvg}
+            <path d="${trackPath}" fill="none" stroke="${cfg.trackColor}" stroke-width="2.4" stroke-linecap="round" />
+            <path class="k-arc" d="${valPath}" fill="none" stroke="${cfg.accentColor}" stroke-width="2.6" stroke-linecap="round" />
+            <circle cx="${cx}" cy="${(cy + 1.2).toFixed(1)}" r="${(r * 0.94).toFixed(1)}" fill="rgba(0,0,0,0.22)" />
+            <circle cx="${cx}" cy="${cy}" r="${(r * 0.94).toFixed(1)}" fill="${cfg.bodyFill}" stroke="${cfg.bodyStroke}" stroke-width="1.15" />
+            <circle cx="${cx}" cy="${cy}" r="${(r * 0.77).toFixed(1)}" fill="url(#${gradId})" stroke="${cfg.innerRim || 'rgba(255,255,255,0.06)'}" stroke-width="0.9" />
+            <line class="k-ptr" x1="${px1.toFixed(2)}" y1="${py1.toFixed(2)}" x2="${px2.toFixed(2)}" y2="${py2.toFixed(2)}" stroke="${cfg.pointerColor}" stroke-width="2.2" stroke-linecap="round" />
+          </svg>
+        </div>
+        <div class="knob-label">${cfg.label}</div>
+        <div class="knob-val" data-knob-val="${id}">${formatted}</div>
+      </div>
+    `;
+  }
+
+  // Global delegated knob interactions (drag, wheel, alt-reset, double-click numeric entry)
+  let activeDrag = null;
+
+  document.addEventListener('pointerdown', (e) => {
+    const ctrl = e.target.closest('.knob-control');
+    if (!ctrl) return;
+    const id = ctrl.dataset.knobId;
+    const cfg = knobRegistry.get(id);
+    if (!cfg) return;
+
+    if (e.altKey) {
+      e.preventDefault();
+      pushUndo();
+      cfg.onChange(cfg.defaultVal, true);
+      render();
+      return;
+    }
+
+    e.preventDefault();
+    ctrl.setPointerCapture(e.pointerId);
+    pushUndo();
+    activeDrag = {
+      id, cfg, startY: e.clientY, startVal: cfg.value, moved: false
+    };
+  });
+
+  document.addEventListener('pointermove', (e) => {
+    if (!activeDrag) return;
+    const { cfg, startY, startVal } = activeDrag;
+    const dy = startY - e.clientY;
+    if (Math.abs(dy) > 1) activeDrag.moved = true;
+    const span = cfg.max - cfg.min;
+    const sensitivity = e.shiftKey ? 520 : 155;
+    let next = clamp(startVal + (dy / sensitivity) * span, cfg.min, cfg.max);
+    if (cfg.detentStep && !e.shiftKey) {
+      next = Math.round(next / cfg.detentStep) * cfg.detentStep;
+    } else if (cfg.step) {
+      next = Math.round(next / cfg.step) * cfg.step;
+    }
+    // Special HPF snap: < 20 Hz snaps to 0 (Off)
+    if (cfg.isHpf) {
+      if (next < 12) next = 0;
+      else if (next < 20) next = 20;
+    }
+    if (next !== cfg.value) {
+      cfg.value = next;
+      cfg.onChange(next, false);
+      render();
+    }
+  });
+
+  document.addEventListener('pointerup', () => {
+    activeDrag = null;
+  });
+
+  document.addEventListener('wheel', (e) => {
+    const ctrl = e.target.closest('.knob-control');
+    if (!ctrl) return;
+    e.preventDefault();
+    const cfg = knobRegistry.get(ctrl.dataset.knobId);
+    if (!cfg) return;
+    const dir = e.deltaY < 0 ? 1 : -1;
+    const inc = e.shiftKey ? (cfg.step || (cfg.max - cfg.min) / 100) : (cfg.detentStep || (cfg.max - cfg.min) / 32);
+    let next = clamp(cfg.value + dir * inc, cfg.min, cfg.max);
+    if (cfg.isHpf) {
+      if (dir > 0 && cfg.value === 0) next = 20;
+      else if (dir < 0 && next < 20) next = 0;
+    }
+    pushUndo();
+    cfg.onChange(next, true);
+    render();
+  }, { passive: false });
+
+  // Double-click any knob or value readout for direct keyboard numeric entry (Ticket 09)
+  document.addEventListener('dblclick', (e) => {
+    const target = e.target.closest('.knob-control, .knob-val');
+    if (!target) return;
+    const id = target.dataset.knobId || target.dataset.knobVal;
+    const cfg = knobRegistry.get(id);
+    if (!cfg) return;
+    const valEl = document.querySelector(`[data-knob-val="${id}"]`);
+    if (!valEl) return;
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'knob-input';
+    input.value = String(+cfg.value.toFixed(2));
+    valEl.replaceWith(input);
+    input.focus();
+    input.select();
+
+    const commit = (apply) => {
+      if (apply) {
+        const parsed = parseFloat(input.value.replace(/[^\d.\-+]/g, ''));
+        if (Number.isFinite(parsed)) {
+          let clamped = clamp(parsed, cfg.min, cfg.max);
+          if (cfg.isHpf && clamped > 0 && clamped < 20) clamped = 20;
+          pushUndo();
+          cfg.onChange(clamped, true);
+        }
+      }
+      render();
+    };
+
+    input.addEventListener('keydown', (ke) => {
+      if (ke.key === 'Enter') { ke.preventDefault(); commit(true); }
+      else if (ke.key === 'Escape') { ke.preventDefault(); commit(false); }
+    });
+    input.addEventListener('blur', () => commit(true));
+  });
+
+  // ===========================================================================
+  // 5. VARIANT A — "PRECISION SLATE"
+  // ===========================================================================
+  function renderVariantA() {
+    const kTheme = {
+      trackColor: '#2a2e36',
+      accentColor: '#c89b54',
+      tickColor: '#3f4652',
+      bodyFill: '#242830',
+      bodyStroke: '#3c424e',
+      capTop: '#2c313b',
+      capFill: '#181b20',
+      innerRim: 'rgba(255,255,255,0.08)',
+      pointerColor: '#eef1f6'
+    };
+    const kThemeOxide = { ...kTheme, accentColor: '#b86b4b' };
+    const svgLinkIcon = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6.5 9.5l3-3"/><path d="M9 5l1.5-1.5a2.1 2.1 0 0 1 3 3L12 8"/><path d="M7 11l-1.5 1.5a2.1 2.1 0 0 1-3-3L4 8"/></svg>`;
+    const svgSlidersIcon = `<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><line x1="2" y1="4" x2="14" y2="4"/><circle cx="6" cy="4" r="1.5" fill="currentColor"/><line x1="2" y1="8" x2="14" y2="8"/><circle cx="11" cy="8" r="1.5" fill="currentColor"/><line x1="2" y1="12" x2="14" y2="12"/><circle cx="7" cy="12" r="1.5" fill="currentColor"/></svg>`;
+
+    const ch1Label = state.topology === 'M/S' ? 'MID' : 'CH 1 · L';
+    const ch2Label = state.topology === 'M/S' ? 'SIDE' : 'CH 2 · R';
+
+    const renderChBank = (chKey, label) => {
+      const ch = state[chKey];
+      const mode = TIME_MODES[ch.time];
+      return `
+        <div class="va-ch-bank ${chKey === 'ch2' && state.controlGang ? 'ganged-right' : ''}">
+          <div class="va-ch-header">
+            <div class="va-ch-title"><span class="va-ch-dot"></span>${label}</div>
+            <div class="va-ch-time-tag">${getTimeSummary(ch)}</div>
+          </div>
+          <div class="va-knob-grid">
+            ${buildKnobMarkup({
+              ...kTheme, id: `va-${chKey}-in`, label: 'Input', size: 48,
+              min: -20, max: 20, value: ch.input, defaultVal: 0, detentStep: 1, step: 0.01, bipolar: true, ticks: 9,
+              format: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`,
+              onChange: (v) => setChannelParam(chKey, 'input', v)
+            })}
+            ${buildKnobMarkup({
+              ...kThemeOxide, id: `va-${chKey}-th`, label: 'Threshold', size: 52,
+              min: 0, max: 10, value: ch.threshold, defaultVal: 0, step: 0.05, ticks: 11,
+              format: (v) => v.toFixed(2),
+              onChange: (v) => setChannelParam(chKey, 'threshold', v)
+            })}
+            ${buildKnobMarkup({
+              ...kTheme, id: `va-${chKey}-bi`, label: 'Bias', size: 48,
+              min: 0, max: 10, value: ch.bias, defaultVal: 5, step: 0.05, ticks: 11,
+              format: (v) => v.toFixed(2),
+              onChange: (v) => setChannelParam(chKey, 'bias', v)
+            })}
+            ${buildKnobMarkup({
+              ...kTheme, id: `va-${chKey}-tm`, label: 'Time', size: 48,
+              min: 0, max: 9, value: ch.time, defaultVal: 0, detentStep: 1, step: 1, ticks: 10,
+              format: (v) => TIME_MODES[Math.round(v)].id,
+              onChange: (v) => setChannelParam(chKey, 'time', Math.round(v))
+            })}
+            ${buildKnobMarkup({
+              ...kTheme, id: `va-${chKey}-out`, label: 'Output', size: 48,
+              min: -18, max: 18, value: ch.output, defaultVal: 0, step: 0.05, bipolar: true, ticks: 9,
+              format: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`,
+              onChange: (v) => setChannelParam(chKey, 'output', v)
+            })}
+          </div>
+          ${mode.isVar ? `
+            <div class="va-var-drawer">
+              <div class="va-var-slider">
+                <div class="va-var-head"><span>ATTACK (${mode.id})</span><span>${formatVarAttack(ch)}</span></div>
+                <input class="va-range" type="range" min="0" max="1" step="0.005" value="${ch.attack}" data-var-ch="${chKey}" data-var-key="attack" />
+              </div>
+              <div class="va-var-slider">
+                <div class="va-var-head"><span>RELEASE (${mode.id})</span><span>${formatVarRelease(ch)}</span></div>
+                <input class="va-range" type="range" min="0" max="1" step="0.005" value="${ch.release}" data-var-ch="${chKey}" data-var-key="release" />
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    };
+
+    return `
+      <div class="va-shell ${state.bypass ? 'bypassed' : ''}">
+        <div class="va-topbar">
+          <div class="va-brand">
+            <div class="va-logo-mark">
+              <svg width="13" height="13" viewBox="0 0 14 14">
+                <path d="M1.5 11V3l5.5 6 5.5-6v8" fill="none" stroke="#c89b54" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/>
+              </svg>
+            </div>
+            <span class="va-wordmark">MESH</span>
+            <span class="va-submark">VAR-MU LEVELER</span>
+          </div>
+
+          <div class="va-preset-group">
+            <button class="va-icon-btn" data-action="preset-prev" title="Previous preset">‹</button>
+            <select class="va-preset-select" data-action="preset-select">
+              ${Object.keys(PRESETS).map(k => `<option value="${k}" ${state.preset === k ? 'selected' : ''}>${k}</option>`).join('')}
+            </select>
+            <button class="va-icon-btn" data-action="preset-next" title="Next preset">›</button>
+          </div>
+
+          <div class="va-toolbar-right">
+            <div class="va-seg">
+              <button class="${state.abSlot === 'A' ? 'on-brass' : ''}" data-action="ab-toggle">A</button>
+              <button class="${state.abSlot === 'B' ? 'on-brass' : ''}" data-action="ab-toggle">B</button>
+              <button data-action="ab-copy" title="Copy current slot to other">→</button>
+            </div>
+            <button class="va-pill" data-action="undo" ${state.undoStack.length ? '' : 'style="opacity:0.42"'}>↶</button>
+            <button class="va-pill" data-action="redo" ${state.redoStack.length ? '' : 'style="opacity:0.42"'}>↷</button>
+            <button class="va-pill ${state.delta ? 'active-oxide' : ''}" data-action="toggle-delta">Δ DELTA</button>
+            <button class="va-pill ${state.bypass ? 'active-bypass' : ''}" data-action="toggle-bypass">BYPASS</button>
+            <button class="va-pill ${state.drawerOpen ? 'active-brass' : ''}" data-action="toggle-drawer">${svgSlidersIcon} SETUP</button>
+          </div>
+        </div>
+
+        <div class="va-main-surface">
+          <!-- Telemetry Spine -->
+          <div class="va-telemetry">
+            <div class="va-vu-panel">
+              <div class="va-tel-head"><span>VU / GR TELEMETRY</span><span>0 VU = ${state.calibration.toFixed(0)}</span></div>
+              <div class="va-meter-row">
+                <div class="va-bar-meta"><span>${state.topology === 'M/S' ? 'M' : 'L'} OUT</span><span class="gr-num" id="va-gr1">-0.0 dB</span></div>
+                <div class="va-bar-track"><div class="va-bar-fill-vu" id="va-vu1"></div></div>
+                <div class="va-bar-track"><div class="va-bar-fill-gr" id="va-grb1"></div></div>
+              </div>
+              <div class="va-meter-row">
+                <div class="va-bar-meta"><span>${state.topology === 'M/S' ? 'S' : 'R'} OUT</span><span class="gr-num" id="va-gr2">-0.0 dB</span></div>
+                <div class="va-bar-track"><div class="va-bar-fill-vu" id="va-vu2"></div></div>
+                <div class="va-bar-track"><div class="va-bar-fill-gr" id="va-grb2"></div></div>
+              </div>
+              <div class="va-scale-ticks"><span>-20</span><span>-12</span><span>-6</span><span>-3</span><span>0 dB</span></div>
+            </div>
+
+            <div class="va-scope-panel">
+              <div class="va-tel-head">
+                <span>GAIN REDUCTION HISTORY · 60 HZ</span>
+                <span id="va-peak-gr" style="color:#d68b6b">PEAK -0.0 dB</span>
+              </div>
+              <canvas id="va-history-canvas" width="540" height="104"></canvas>
+            </div>
+
+            <div class="va-curve-panel">
+              <div class="va-tel-head">
+                <span>6386 TRANSFER</span>
+                <span style="color:#c89b54">${state.tap === 'Feedback' ? 'FB' : 'FF'}</span>
+              </div>
+              <canvas id="va-curve-canvas" width="180" height="104"></canvas>
+            </div>
+          </div>
+
+          <!-- Row 1: Dual Channel Core -->
+          <div class="va-row1">
+            ${renderChBank('ch1', ch1Label)}
+            <div class="va-bridge">
+              <button class="va-gang-btn ${state.controlGang ? 'on' : ''}" data-action="toggle-gang">
+                ${svgLinkIcon}<span>${state.controlGang ? 'GANG ON' : 'SPLIT'}</span>
+              </button>
+              <div class="va-seg">
+                <button class="${state.topology === 'L/R' ? 'on' : ''}" data-action="set-topo" data-val="L/R">L/R</button>
+                <button class="${state.topology === 'M/S' ? 'on' : ''}" data-action="set-topo" data-val="M/S">M/S</button>
+              </div>
+              ${buildKnobMarkup({
+                ...kTheme, id: 'va-link', label: 'Det Link', size: 42,
+                min: 0, max: 100, value: state.detectorLink, defaultVal: 100, step: 1, ticks: 9,
+                format: (v) => `${Math.round(v)}%`,
+                onChange: (v) => setGlobalParam('detectorLink', v, false)
+              })}
+            </div>
+            ${renderChBank('ch2', ch2Label)}
+          </div>
+
+          <!-- Row 2: Sidechain, Color, Parallel & Loudness -->
+          <div class="va-row2">
+            <div class="va-section">
+              <div class="va-sec-label">
+                <span>SIDECHAIN CONDITIONING</span>
+                <span>${state.listen ? 'MONITORING KEY' : state.source.toUpperCase()}</span>
+              </div>
+              <div class="va-sc-body">
+                <canvas class="va-sc-plot" id="va-sc-canvas" width="102" height="62"></canvas>
+                ${buildKnobMarkup({
+                  ...kTheme, id: 'va-hpf', label: 'SC HPF', size: 40,
+                  min: 0, max: 400, value: state.sidechainHpf, defaultVal: 0, step: 1, ticks: 9, isHpf: true,
+                  format: (v) => v < 20 ? 'Off' : `${Math.round(v)} Hz`,
+                  onChange: (v) => setGlobalParam('sidechainHpf', v, false)
+                })}
+                ${buildKnobMarkup({
+                  ...kTheme, id: 'va-tilt', label: 'SC Tilt', size: 40,
+                  min: -6, max: 6, value: state.sidechainTilt, defaultVal: 0, step: 0.1, bipolar: true, ticks: 9,
+                  format: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`,
+                  onChange: (v) => setGlobalParam('sidechainTilt', v, false)
+                })}
+                <div class="va-sc-switches">
+                  <div class="va-seg">
+                    <button class="${state.tap === 'Feedback' ? 'on' : ''}" data-action="set-tap" data-val="Feedback">FB</button>
+                    <button class="${state.tap === 'Feed-Forward' ? 'on' : ''}" data-action="set-tap" data-val="Feed-Forward">FF</button>
+                  </div>
+                  <div class="va-seg">
+                    <button class="${state.source === 'Internal' ? 'on' : ''}" data-action="set-source" data-val="Internal">INT</button>
+                    <button class="${state.source === 'External' ? 'on' : ''}" data-action="set-source" data-val="External">EXT</button>
+                  </div>
+                  <button class="va-pill ${state.listen ? 'active-brass' : ''}" style="justify-content:center;height:22px" data-action="toggle-listen">SC LISTEN</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="va-section" style="align-items:center;justify-content:space-between">
+              <div class="va-sec-label" style="width:100%"><span>STAGE COLOR</span><span>6386</span></div>
+              ${buildKnobMarkup({
+                ...kTheme, id: 'va-thd', label: 'THD / Color', size: 48,
+                min: 0, max: 200, value: state.thdColor, defaultVal: 100, step: 1, ticks: 11,
+                format: (v) => `${Math.round(v)}%`,
+                onChange: (v) => setGlobalParam('thdColor', v, false)
+              })}
+            </div>
+
+            <div class="va-section">
+              <div class="va-sec-label">
+                <span>PARALLEL &amp; LOUDNESS</span>
+                <span>PHASE-SAFE DRY-OS</span>
+              </div>
+              <div class="va-output-body">
+                ${buildKnobMarkup({
+                  ...kTheme, id: 'va-mix', label: 'Mix', size: 46,
+                  min: 0, max: 100, value: state.mix, defaultVal: 100, step: 1, ticks: 11,
+                  format: (v) => `${Math.round(v)}%`,
+                  onChange: (v) => setGlobalParam('mix', v, false)
+                })}
+                <div class="va-output-actions">
+                  <button class="va-pill ${state.autoGain ? 'active-brass' : ''}" style="justify-content:space-between;height:28px" data-action="toggle-autogain">
+                    <span>AUTO GAIN</span><span>${state.autoGain ? 'ON' : 'OFF'}</span>
+                  </button>
+                  <button class="va-lm-btn" data-action="level-match">
+                    <div class="va-lm-progress lm-progress-bar" style="width:${Math.round(state.levelMatchProgress*100)}%"></div>
+                    <span>${state.levelMatchActive ? 'MEASURING LUFS…' : 'LEVEL-MATCH'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Collapsible Calibration & Engine Drawer -->
+        <div class="va-drawer ${state.drawerOpen ? 'open' : ''}">
+          <div class="va-drawer-inner">
+            <div class="va-drawer-cell">
+              <div class="va-drawer-head">
+                <span>CALIBRATION (0 VU)</span>
+                <button class="va-lock-btn ${state.calibrationLock ? 'locked' : ''}" data-action="toggle-cal-lock">${state.calibrationLock ? 'LOCKED' : 'UNLOCK'}</button>
+              </div>
+              <div style="display:flex;align-items:center;gap:10px">
+                <input class="va-range" type="range" min="-24" max="-10" step="0.5" value="${state.calibration}" data-drawer-range="calibration" />
+                <span style="font-family:'JetBrains Mono',monospace;font-size:11px;min-width:60px;text-align:right;color:#e7c68c">${state.calibration.toFixed(1)} dB</span>
+              </div>
+            </div>
+
+            <div class="va-drawer-cell">
+              <div class="va-drawer-head">
+                <span>PUSH-PULL BALANCE</span>
+                <span style="color:#dce0e8">${state.balance === 0 ? '0% (NULL)' : `${state.balance > 0 ? '+' : ''}${Math.round(state.balance)}%`}</span>
+              </div>
+              <input class="va-range" type="range" min="-100" max="100" step="1" value="${state.balance}" data-drawer-range="balance" />
+            </div>
+
+            <div class="va-drawer-cell">
+              <div class="va-drawer-head">
+                <span>UNIT SEED</span>
+                <button class="va-lock-btn ${state.seedLock ? 'locked' : ''}" data-action="toggle-seed-lock">${state.seedLock ? 'LOCKED' : 'UNLOCK'}</button>
+              </div>
+              <div class="va-seed-row">
+                <input class="va-seed-input" type="number" min="0" max="9999" value="${state.unitSeed}" data-action="seed-input" />
+                <button class="va-pill" style="height:24px" data-action="seed-rand">RND</button>
+                <button class="va-pill" style="height:24px" data-action="seed-zero">IDEAL</button>
+              </div>
+            </div>
+
+            <div class="va-drawer-cell">
+              <div class="va-drawer-head">
+                <span>OVERSAMPLING &amp; PHASE</span>
+                <span class="va-latency-chip">${getLatencyLabel()}</span>
+              </div>
+              <div class="va-os-grid">
+                <div class="va-seg">
+                  ${['Off','2x','4x','8x'].map(os => `<button class="${state.liveOversampling===os?'on-brass':''}" data-action="set-live-os" data-val="${os}">${os}</button>`).join('')}
+                </div>
+                <div class="va-seg">
+                  ${['Min-Phase','Linear-Phase'].map(pm => `<button class="${state.phaseMode===pm?'on':''}" data-action="set-phase" data-val="${pm}">${pm === 'Min-Phase' ? 'MIN' : 'LIN'}</button>`).join('')}
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;font-family:'JetBrains Mono',monospace;font-size:9.5px;color:#7c8390">
+                <span>RENDER OS:</span>
+                <div class="va-seg">
+                  ${['Same','2x','4x','8x'].map(os => `<button style="height:18px;padding:0 6px" class="${state.renderOversampling===os?'on':''}" data-action="set-render-os" data-val="${os}">${os}</button>`).join('')}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // ===========================================================================
+  // 6. VARIANT B — "ALABASTER LAB" (Tactile Daylight Mastering Instrument)
+  // ===========================================================================
+  function renderVariantB() {
+    const kLight = {
+      trackColor: '#cfd5dd',
+      accentColor: '#2b5b84',
+      tickColor: '#9ea7b3',
+      bodyFill: '#f9fafb',
+      bodyStroke: '#aeb7c2',
+      capTop: '#ffffff',
+      capFill: '#e4e8ee',
+      innerRim: 'rgba(255,255,255,0.9)',
+      pointerColor: '#1b1e23'
+    };
+    const kLightRed = { ...kLight, accentColor: '#c2452d' };
+
+    const renderTimeBox = (chKey) => {
+      const ch = state[chKey];
+      const m = TIME_MODES[ch.time];
+      return `
+        <div class="vb-time-box">
+          <div style="width:100%;display:flex;justify-content:space-between;font-family:'IBM Plex Mono',monospace;font-size:9.5px;font-weight:600;color:#525a66">
+            <span>TIME CONSTANT</span>
+            <span style="color:#2b5b84">${m.isVar ? `${formatVarAttack(ch)} / ${formatVarRelease(ch)}` : `${m.atkMin}ms / ${m.relMin>=1000?(m.relMin/1000)+'s':m.relMin+'ms'}`}</span>
+          </div>
+          <div class="vb-time-pills">
+            ${TIME_MODES.map((tm, idx) => `
+              <button class="vb-time-pill ${ch.time === idx ? (tm.isVar ? 'on-var' : 'on') : ''}"
+                      data-action="set-ch-time" data-ch="${chKey}" data-val="${idx}">${tm.id}</button>
+            `).join('')}
+          </div>
+          ${m.isVar ? `
+            <div class="vb-var-inline">
+              <div>
+                <div style="display:flex;justify-content:space-between;font-family:'IBM Plex Mono',monospace;font-size:9px;color:#4f5763;margin-bottom:2px"><span>ATK</span><span>${formatVarAttack(ch)}</span></div>
+                <input class="vb-range" type="range" min="0" max="1" step="0.005" value="${ch.attack}" data-var-ch="${chKey}" data-var-key="attack" />
+              </div>
+              <div>
+                <div style="display:flex;justify-content:space-between;font-family:'IBM Plex Mono',monospace;font-size:9px;color:#4f5763;margin-bottom:2px"><span>REL</span><span>${formatVarRelease(ch)}</span></div>
+                <input class="vb-range" type="range" min="0" max="1" step="0.005" value="${ch.release}" data-var-ch="${chKey}" data-var-key="release" />
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    };
+
+    const renderChannelControls = (chKey, size, badge) => {
+      const ch = state[chKey];
+      const inner = `
+        ${buildKnobMarkup({
+          ...kLight, id: `vb-${chKey}-in`, label: 'Input', size,
+          min: -20, max: 20, value: ch.input, defaultVal: 0, detentStep: 1, step: 0.01, bipolar: true, ticks: 9,
+          format: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`,
+          onChange: (v) => setChannelParam(chKey, 'input', v)
+        })}
+        ${buildKnobMarkup({
+          ...kLightRed, id: `vb-${chKey}-th`, label: 'Threshold', size: size + 6,
+          min: 0, max: 10, value: ch.threshold, defaultVal: 0, step: 0.05, ticks: 11,
+          format: (v) => v.toFixed(2),
+          onChange: (v) => setChannelParam(chKey, 'threshold', v)
+        })}
+        ${buildKnobMarkup({
+          ...kLight, id: `vb-${chKey}-bi`, label: 'Bias', size,
+          min: 0, max: 10, value: ch.bias, defaultVal: 5, step: 0.05, ticks: 11,
+          format: (v) => v.toFixed(2),
+          onChange: (v) => setChannelParam(chKey, 'bias', v)
+        })}
+        ${renderTimeBox(chKey)}
+        ${buildKnobMarkup({
+          ...kLight, id: `vb-${chKey}-out`, label: 'Output', size,
+          min: -18, max: 18, value: ch.output, defaultVal: 0, step: 0.05, bipolar: true, ticks: 9,
+          format: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`,
+          onChange: (v) => setChannelParam(chKey, 'output', v)
+        })}
+      `;
+      if (badge) {
+        return `<div class="vb-split-row"><div class="vb-ch-badge">${badge}</div>${inner}</div>`;
+      }
+      return `<div class="vb-unified-row">${inner}</div>`;
+    };
+
+    const vuSvg = (idx, label) => {
+      const cx = 97, cy = 94, rArc = 68;
+      const tickDefs = [
+        { deg: -44, txt: '-20', red: true },
+        { deg: -26, txt: '-10', red: true },
+        { deg: -10, txt: '-5',  red: true },
+        { deg: 6,   txt: '-2',  red: true },
+        { deg: 22,  txt: '0',   red: false },
+        { deg: 42,  txt: '+3',  red: false }
+      ];
+      const ticks = tickDefs.map((t) => {
+        const a = (t.deg - 90) * Math.PI / 180;
+        const x1 = cx + (rArc - 4) * Math.cos(a), y1 = cy + (rArc - 4) * Math.sin(a);
+        const x2 = cx + (rArc + 3) * Math.cos(a), y2 = cy + (rArc + 3) * Math.sin(a);
+        const lx = cx + (rArc + 13) * Math.cos(a), ly = cy + (rArc + 13) * Math.sin(a) + 2.5;
+        return `
+          <line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${t.red ? '#c2452d' : '#5e6875'}" stroke-width="${t.txt==='0'?'1.7':'1.1'}" />
+          <text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" font-family="IBM Plex Mono, monospace" font-size="7.8" font-weight="${t.txt==='0'?'600':'500'}" fill="${t.red ? '#9c3a27' : '#4a5360'}" text-anchor="middle">${t.txt}</text>
+        `;
+      }).join('');
+      return `
+      <div class="vb-vu-bezel">
+        <div class="vb-vu-top">
+          <span>${label}</span>
+          <span class="gr-readout" id="vb-gr-txt-${idx}">0.0 dB GR</span>
+        </div>
+        <svg width="196" height="98" viewBox="0 0 196 98">
+          <path d="M 49.8 45.1 A 68 68 0 0 1 142.5 43.4" fill="none" stroke="#d4dae2" stroke-width="2" />
+          <path d="M 49.8 45.1 A 68 68 0 0 1 122.4 31.0" fill="none" stroke="#c2452d" stroke-width="2.4" stroke-opacity="0.55" />
+          ${ticks}
+          <text x="97" y="64" font-family="IBM Plex Mono, monospace" font-size="8" font-weight="600" fill="#8b94a1" text-anchor="middle" letter-spacing="1.4">VU · GR</text>
+          <g id="vb-vu-needle-${idx}" transform="rotate(-40 97 94)">
+            <line x1="97" y1="94" x2="97" y2="28" stroke="#2b5b84" stroke-width="1.35" stroke-opacity="0.52" stroke-linecap="round" />
+          </g>
+          <g id="vb-gr-needle-${idx}" transform="rotate(22 97 94)">
+            <line x1="97" y1="94" x2="97" y2="22" stroke="#c2452d" stroke-width="2.0" stroke-linecap="round" />
+          </g>
+          <circle cx="97" cy="94" r="5.5" fill="#232830" />
+        </svg>
+      </div>
+      `;
+    };
+
+    return `
+      <div class="vb-shell ${state.bypass ? 'bypassed' : ''}">
+        <div class="vb-topbar">
+          <div class="vb-brand">
+            <div class="vb-dot-grid"><span></span><span></span><span></span><span></span></div>
+            <span class="vb-wordmark">MESH</span>
+            <span class="vb-model-no">MODEL V1 · DUAL VAR-MU</span>
+          </div>
+
+          <div class="vb-preset-bar">
+            <button class="vb-btn" style="border:none;box-shadow:none;padding:0 6px" data-action="preset-prev">‹</button>
+            <select class="vb-preset-select" data-action="preset-select">
+              ${Object.keys(PRESETS).map(k => `<option value="${k}" ${state.preset === k ? 'selected' : ''}>${k}</option>`).join('')}
+            </select>
+            <button class="vb-btn" style="border:none;box-shadow:none;padding:0 6px" data-action="preset-next">›</button>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:6px">
+            <div class="vb-seg">
+              <button class="${state.abSlot === 'A' ? 'on-blue' : ''}" data-action="ab-toggle">A</button>
+              <button class="${state.abSlot === 'B' ? 'on-blue' : ''}" data-action="ab-toggle">B</button>
+              <button data-action="ab-copy" title="Copy slot">→</button>
+            </div>
+            <button class="vb-btn" data-action="undo" ${state.undoStack.length ? '' : 'style="opacity:0.45"'}>↶</button>
+            <button class="vb-btn" data-action="redo" ${state.redoStack.length ? '' : 'style="opacity:0.45"'}>↷</button>
+            <button class="vb-btn ${state.delta ? 'on-red' : ''}" data-action="toggle-delta">Δ DELTA</button>
+            <button class="vb-btn ${state.bypass ? 'on-dark' : ''}" data-action="toggle-bypass">BYPASS</button>
+            <button class="vb-btn ${state.drawerOpen ? 'on-blue' : ''}" data-action="toggle-drawer">CALIBRATION ▾</button>
+          </div>
+        </div>
+
+        <div class="vb-body">
+          <!-- Dual Physical-Style Vector VU + Rolling GR History -->
+          <div class="vb-meter-bay">
+            <div class="vb-vu-pair">
+              ${vuSvg(1, state.topology === 'M/S' ? 'CH 1 · MID' : 'CH 1 · LEFT')}
+              ${vuSvg(2, state.topology === 'M/S' ? 'CH 2 · SIDE' : 'CH 2 · RIGHT')}
+            </div>
+            <div class="vb-history-well">
+              <div class="vb-history-head">
+                <span>GAIN REDUCTION TRACE (ROLLING)</span>
+                <span id="vb-peak-gr" style="color:#c2452d">PEAK -0.0 dB</span>
+              </div>
+              <canvas id="vb-history-canvas" width="500" height="102"></canvas>
+            </div>
+          </div>
+
+          <!-- Row 1: Smart Gang-Collapse Mastering Strip -->
+          <div class="vb-core-strip">
+            <div class="vb-strip-bar">
+              <div class="vb-strip-title">
+                <span>VARIABLE-MU GAIN STAGE</span>
+                <span style="color:#2b5b84">${state.controlGang ? '· UNIFIED STEREO CONTROL' : '· INDEPENDENT DUAL CHANNEL'}</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px">
+                <button class="vb-gang-pill ${state.controlGang ? 'on' : ''}" data-action="toggle-gang">
+                  ${state.controlGang ? 'GANG: LINKED (CLICK TO SPLIT CH1/CH2)' : 'GANG: INDEPENDENT (CLICK TO UNIFY)'}
+                </button>
+              </div>
+            </div>
+            ${state.controlGang
+              ? renderChannelControls('ch1', 56, null)
+              : `<div class="vb-split-stack">
+                  ${renderChannelControls('ch1', 42, state.topology === 'M/S' ? 'MID' : 'CH 1')}
+                  ${renderChannelControls('ch2', 42, state.topology === 'M/S' ? 'SIDE' : 'CH 2')}
+                </div>`
+            }
+          </div>
+
+          <!-- Row 2: Mastering Utility Cards -->
+          <div class="vb-util-row">
+            <div class="vb-card">
+              <div class="vb-card-head"><span>STEREO &amp; COLOR</span><span>6386</span></div>
+              <div class="vb-card-row">
+                <div style="display:flex;flex-direction:column;gap:6px">
+                  <div class="vb-seg">
+                    <button class="${state.topology==='L/R'?'on-blue':''}" data-action="set-topo" data-val="L/R">L/R</button>
+                    <button class="${state.topology==='M/S'?'on-blue':''}" data-action="set-topo" data-val="M/S">M/S</button>
+                  </div>
+                  <span style="font-family:'IBM Plex Mono',monospace;font-size:9px;color:#626b78">TOPOLOGY</span>
+                </div>
+                ${buildKnobMarkup({
+                  ...kLight, id: 'vb-link', label: 'Det Link', size: 40,
+                  min: 0, max: 100, value: state.detectorLink, defaultVal: 100, step: 1, ticks: 9,
+                  format: (v) => `${Math.round(v)}%`,
+                  onChange: (v) => setGlobalParam('detectorLink', v, false)
+                })}
+                ${buildKnobMarkup({
+                  ...kLightRed, id: 'vb-thd', label: 'THD/Color', size: 40,
+                  min: 0, max: 200, value: state.thdColor, defaultVal: 100, step: 1, ticks: 11,
+                  format: (v) => `${Math.round(v)}%`,
+                  onChange: (v) => setGlobalParam('thdColor', v, false)
+                })}
+              </div>
+            </div>
+
+            <div class="vb-card">
+              <div class="vb-card-head">
+                <span>SIDECHAIN MATRIX</span>
+                <span style="color:#2b5b84">${state.tap.toUpperCase()} · ${state.source.toUpperCase()}</span>
+              </div>
+              <div class="vb-card-row">
+                <canvas id="vb-sc-canvas" width="96" height="60" style="width:96px;height:60px;background:#eceff3;border:1px solid #c5cbd4;border-radius:4px;flex-shrink:0"></canvas>
+                ${buildKnobMarkup({
+                  ...kLight, id: 'vb-hpf', label: 'SC HPF', size: 40,
+                  min: 0, max: 400, value: state.sidechainHpf, defaultVal: 0, step: 1, ticks: 9, isHpf: true,
+                  format: (v) => v < 20 ? 'Off' : `${Math.round(v)} Hz`,
+                  onChange: (v) => setGlobalParam('sidechainHpf', v, false)
+                })}
+                ${buildKnobMarkup({
+                  ...kLight, id: 'vb-tilt', label: 'SC Tilt', size: 40,
+                  min: -6, max: 6, value: state.sidechainTilt, defaultVal: 0, step: 0.1, bipolar: true, ticks: 9,
+                  format: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`,
+                  onChange: (v) => setGlobalParam('sidechainTilt', v, false)
+                })}
+                <div style="display:flex;flex-direction:column;gap:5px">
+                  <div class="vb-seg">
+                    <button class="${state.tap==='Feedback'?'on':''}" data-action="set-tap" data-val="Feedback">FB</button>
+                    <button class="${state.tap==='Feed-Forward'?'on':''}" data-action="set-tap" data-val="Feed-Forward">FF</button>
+                  </div>
+                  <div class="vb-seg">
+                    <button class="${state.source==='Internal'?'on':''}" data-action="set-source" data-val="Internal">INT</button>
+                    <button class="${state.source==='External'?'on':''}" data-action="set-source" data-val="External">EXT</button>
+                  </div>
+                  <button class="vb-btn ${state.listen?'on-blue':''}" style="height:22px;justify-content:center" data-action="toggle-listen">LISTEN</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="vb-card">
+              <div class="vb-card-head"><span>OUTPUT &amp; MATCH</span><span>DRY-OS</span></div>
+              <div class="vb-card-row">
+                ${buildKnobMarkup({
+                  ...kLight, id: 'vb-mix', label: 'Mix', size: 42,
+                  min: 0, max: 100, value: state.mix, defaultVal: 100, step: 1, ticks: 11,
+                  format: (v) => `${Math.round(v)}%`,
+                  onChange: (v) => setGlobalParam('mix', v, false)
+                })}
+                <div style="display:flex;flex-direction:column;gap:6px;flex:1">
+                  <button class="vb-btn ${state.autoGain?'on-blue':''}" style="justify-content:space-between" data-action="toggle-autogain">
+                    <span>AUTO GAIN</span><span>${state.autoGain?'ON':'OFF'}</span>
+                  </button>
+                  <button class="vb-btn" style="position:relative;overflow:hidden;justify-content:center;border-color:#2b5b84" data-action="level-match">
+                    <div class="lm-progress-bar" style="position:absolute;left:0;top:0;bottom:0;background:rgba(43,91,132,0.22);width:${Math.round(state.levelMatchProgress*100)}%"></div>
+                    <span style="position:relative">${state.levelMatchActive ? 'MEASURING…' : 'LEVEL-MATCH'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Maintenance Hatch Drawer -->
+        <div class="vb-drawer ${state.drawerOpen ? 'open' : ''}">
+          <div class="vb-drawer-inner">
+            <div class="vb-hatch-cell">
+              <div class="vb-card-head">
+                <span>CALIBRATION</span>
+                <button class="vb-btn ${state.calibrationLock?'on-blue':''}" style="height:19px;font-size:9px;padding:0 6px" data-action="toggle-cal-lock">${state.calibrationLock?'LOCKED':'OPEN'}</button>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px">
+                <input class="vb-range" type="range" min="-24" max="-10" step="0.5" value="${state.calibration}" data-drawer-range="calibration" />
+                <span style="font-family:'IBM Plex Mono',monospace;font-size:10.5px;font-weight:600;min-width:48px">${state.calibration.toFixed(1)}</span>
+              </div>
+            </div>
+
+            <div class="vb-hatch-cell">
+              <div class="vb-card-head">
+                <span>TUBE BALANCE</span>
+                <span style="color:#1b1e23">${state.balance === 0 ? '0% SYM' : `${state.balance > 0 ? '+' : ''}${Math.round(state.balance)}%`}</span>
+              </div>
+              <input class="vb-range" type="range" min="-100" max="100" step="1" value="${state.balance}" data-drawer-range="balance" />
+            </div>
+
+            <div class="vb-hatch-cell">
+              <div class="vb-card-head">
+                <span>UNIT SEED</span>
+                <button class="vb-btn ${state.seedLock?'on-blue':''}" style="height:19px;font-size:9px;padding:0 6px" data-action="toggle-seed-lock">${state.seedLock?'LOCKED':'OPEN'}</button>
+              </div>
+              <div style="display:flex;gap:5px;align-items:center">
+                <input type="number" min="0" max="9999" value="${state.unitSeed}" data-action="seed-input" style="width:66px;background:#fff;border:1px solid #b6bec8;border-radius:4px;padding:2px 5px;font-family:'IBM Plex Mono',monospace;font-size:11px;text-align:center" />
+                <button class="vb-btn" style="height:22px;padding:0 6px" data-action="seed-rand">RND</button>
+                <button class="vb-btn" style="height:22px;padding:0 6px" data-action="seed-zero">0</button>
+              </div>
+            </div>
+
+            <div class="vb-hatch-cell">
+              <div class="vb-card-head">
+                <span>OVERSAMPLING</span>
+                <span style="color:#2b5b84">${getLatencyLabel()}</span>
+              </div>
+              <div style="display:flex;gap:6px;justify-content:space-between">
+                <div class="vb-seg">
+                  ${['Off','2x','4x','8x'].map(os => `<button style="height:20px;padding:0 6px" class="${state.liveOversampling===os?'on-blue':''}" data-action="set-live-os" data-val="${os}">${os}</button>`).join('')}
+                </div>
+                <div class="vb-seg">
+                  ${['Min-Phase','Linear-Phase'].map(pm => `<button style="height:20px;padding:0 6px" class="${state.phaseMode===pm?'on':''}" data-action="set-phase" data-val="${pm}">${pm==='Min-Phase'?'MIN':'LIN'}</button>`).join('')}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // ===========================================================================
+  // 7. VARIANT C — "OBSIDIAN STUDIO" (Warm Carbon Left-to-Right Signal-Flow)
+  // ===========================================================================
+  function renderVariantC() {
+    const kGold = {
+      trackColor: '#2a2824',
+      accentColor: '#d1a763',
+      tickColor: '#433f38',
+      bodyFill: '#22201d',
+      bodyStroke: '#3e3a33',
+      capTop: '#2c2924',
+      capFill: '#151412',
+      innerRim: 'rgba(255,240,210,0.07)',
+      pointerColor: '#f3efe6'
+    };
+    const kSage = { ...kGold, accentColor: '#6e9478' };
+    const ch1Tag = state.topology === 'M/S' ? 'MID' : 'L';
+    const ch2Tag = state.topology === 'M/S' ? 'SIDE' : 'R';
+    const activeTimeCh = state.controlGang ? 'ch1' : state.vcTimeCh;
+    const mAct = TIME_MODES[state[activeTimeCh].time];
+
+    return `
+      <div class="vc-shell ${state.bypass ? 'bypassed' : ''}">
+        <div class="vc-topbar">
+          <div class="vc-brand">
+            <span class="vc-wordmark">MESH</span>
+            <span class="vc-tagline">VARIABLE-MU STUDIO LEVELER</span>
+          </div>
+
+          <div class="vc-preset-pill">
+            <button style="color:#8f897e;padding:0 4px" data-action="preset-prev">‹</button>
+            <select class="vc-preset-select" data-action="preset-select">
+              ${Object.keys(PRESETS).map(k => `<option value="${k}" ${state.preset === k ? 'selected' : ''}>${k}</option>`).join('')}
+            </select>
+            <button style="color:#8f897e;padding:0 4px" data-action="preset-next">›</button>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:6px">
+            <button class="vc-pill ${state.abSlot==='A'?'on-gold':''}" data-action="ab-toggle">SLOT ${state.abSlot}</button>
+            <button class="vc-pill" data-action="ab-copy" title="Copy A/B">COPY</button>
+            <button class="vc-pill" data-action="undo" ${state.undoStack.length ? '' : 'style="opacity:0.4"'}>↶</button>
+            <button class="vc-pill" data-action="redo" ${state.redoStack.length ? '' : 'style="opacity:0.4"'}>↷</button>
+            <button class="vc-pill ${state.delta?'on-gold':''}" data-action="toggle-delta">Δ DELTA</button>
+            <button class="vc-pill ${state.bypass?'on-ivory':''}" data-action="toggle-bypass">BYPASS</button>
+            <button class="vc-pill ${state.drawerOpen?'on-sage':''}" data-action="toggle-drawer">CALIBRATE</button>
+          </div>
+        </div>
+
+        <div class="vc-flow">
+          <!-- STAGE 1: INPUT & TOPOLOGY -->
+          <div class="vc-stage vc-stage-in">
+            <div class="vc-stage-eyebrow"><span>INPUT STAGE</span><span>1 dB</span></div>
+
+            <div class="vc-vmeter-wrap">
+              <div class="vc-vmeters" title="Input VU">
+                <div class="vc-vbar"><div class="vc-vbar-fill" id="vc-in-vu1"></div></div>
+                <div class="vc-vbar"><div class="vc-vbar-fill" id="vc-in-vu2"></div></div>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:14px;flex:1;align-items:center">
+                ${buildKnobMarkup({
+                  ...kGold, id: 'vc-ch1-in', label: `Input ${state.controlGang ? '' : ch1Tag}`, size: state.controlGang ? 56 : 44,
+                  min: -20, max: 20, value: state.ch1.input, defaultVal: 0, detentStep: 1, step: 0.01, bipolar: true, ticks: 9,
+                  format: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`,
+                  onChange: (v) => setChannelParam('ch1', 'input', v)
+                })}
+                ${!state.controlGang ? buildKnobMarkup({
+                  ...kGold, id: 'vc-ch2-in', label: `Input ${ch2Tag}`, size: 44,
+                  min: -20, max: 20, value: state.ch2.input, defaultVal: 0, detentStep: 1, step: 0.01, bipolar: true, ticks: 9,
+                  format: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`,
+                  onChange: (v) => setChannelParam('ch2', 'input', v)
+                }) : ''}
+              </div>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:7px">
+              <button class="vc-pill ${state.controlGang?'on-gold':''}" style="justify-content:center" data-action="toggle-gang">
+                ${state.controlGang ? 'GANG: COUPLED' : 'GANG: DUAL CH'}
+              </button>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px">
+                <button class="vc-pill ${state.topology==='L/R'?'on-ivory':''}" style="justify-content:center" data-action="set-topo" data-val="L/R">L / R</button>
+                <button class="vc-pill ${state.topology==='M/S'?'on-ivory':''}" style="justify-content:center" data-action="set-topo" data-val="M/S">M / S</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- STAGE 2: VARIABLE-MU CORE & PANORAMIC METER -->
+          <div class="vc-stage vc-stage-core">
+            <div class="vc-pano">
+              <div class="vc-gr-bars">
+                <div class="vc-gr-side">
+                  <div style="display:flex;justify-content:space-between;font-family:'JetBrains Mono',monospace;font-size:9px;color:#8c867b">
+                    <span>-20</span><span>-10</span><span>-3</span><span>${ch1Tag}</span>
+                  </div>
+                  <div class="vc-gr-track"><div class="vc-gr-fill-left" id="vc-gr-l"></div></div>
+                </div>
+                <div class="vc-gr-center-readout">
+                  <div class="vc-gr-big" id="vc-gr-big">-0.0 dB</div>
+                  <div class="vc-gr-sub">GAIN REDUCTION</div>
+                </div>
+                <div class="vc-gr-side">
+                  <div style="display:flex;justify-content:space-between;font-family:'JetBrains Mono',monospace;font-size:9px;color:#8c867b">
+                    <span>${ch2Tag}</span><span>-3</span><span>-10</span><span>-20</span>
+                  </div>
+                  <div class="vc-gr-track"><div class="vc-gr-fill-right" id="vc-gr-r"></div></div>
+                </div>
+              </div>
+              <canvas id="vc-history-canvas" width="590" height="86"></canvas>
+            </div>
+
+            <!-- Core Row 1: Threshold / Time Matrix / Bias -->
+            <div class="vc-core-row1">
+              <div class="vc-ch-pair">
+                ${buildKnobMarkup({
+                  ...kGold, id: 'vc-ch1-th', label: state.controlGang ? 'Threshold' : `Thresh ${ch1Tag}`, size: state.controlGang ? 58 : 44,
+                  min: 0, max: 10, value: state.ch1.threshold, defaultVal: 0, step: 0.05, ticks: 11,
+                  format: (v) => v.toFixed(2),
+                  onChange: (v) => setChannelParam('ch1', 'threshold', v)
+                })}
+                ${!state.controlGang ? buildKnobMarkup({
+                  ...kGold, id: 'vc-ch2-th', label: `Thresh ${ch2Tag}`, size: 44,
+                  min: 0, max: 10, value: state.ch2.threshold, defaultVal: 0, step: 0.05, ticks: 11,
+                  format: (v) => v.toFixed(2),
+                  onChange: (v) => setChannelParam('ch2', 'threshold', v)
+                }) : ''}
+              </div>
+
+              <div class="vc-time-matrix">
+                <div style="display:flex;justify-content:space-between;align-items:center;font-family:'JetBrains Mono',monospace;font-size:9px;color:#8c867b;letter-spacing:0.08em">
+                  <span>TIME CONSTANT</span>
+                  ${!state.controlGang ? `
+                    <span style="display:inline-flex;gap:3px">
+                      <button class="vc-tbtn ${state.vcTimeCh==='ch1'?'on':''}" style="height:17px;padding:0 5px;font-size:8.5px" data-action="set-vc-tch" data-val="ch1">${ch1Tag}</button>
+                      <button class="vc-tbtn ${state.vcTimeCh==='ch2'?'on':''}" style="height:17px;padding:0 5px;font-size:8.5px" data-action="set-vc-tch" data-val="ch2">${ch2Tag}</button>
+                    </span>
+                  ` : `<span style="color:#d1a763">${mAct.id} · ${mAct.kind.toUpperCase()}</span>`}
+                </div>
+                <div class="vc-time-grid">
+                  ${TIME_MODES.map((tm, idx) => `
+                    <button class="vc-tbtn ${state[activeTimeCh].time===idx?'on':''}" data-action="set-ch-time" data-ch="${activeTimeCh}" data-val="${idx}">${tm.id}</button>
+                  `).join('')}
+                </div>
+                ${mAct.isVar ? `
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:2px">
+                    <div>
+                      <div style="display:flex;justify-content:space-between;font-family:'JetBrains Mono',monospace;font-size:9px;color:#9d968a;margin-bottom:2px"><span>ATK</span><span style="color:#e6c281">${formatVarAttack(state[activeTimeCh])}</span></div>
+                      <input class="va-range" type="range" min="0" max="1" step="0.005" value="${state[activeTimeCh].attack}" data-var-ch="${activeTimeCh}" data-var-key="attack" />
+                    </div>
+                    <div>
+                      <div style="display:flex;justify-content:space-between;font-family:'JetBrains Mono',monospace;font-size:9px;color:#9d968a;margin-bottom:2px"><span>REL</span><span style="color:#e6c281">${formatVarRelease(state[activeTimeCh])}</span></div>
+                      <input class="va-range" type="range" min="0" max="1" step="0.005" value="${state[activeTimeCh].release}" data-var-ch="${activeTimeCh}" data-var-key="release" />
+                    </div>
+                  </div>
+                ` : `
+                  <div style="font-family:'JetBrains Mono',monospace;font-size:9.5px;color:#7f796e;text-align:center">
+                    ${getTimeSummary(state[activeTimeCh])}
+                  </div>
+                `}
+              </div>
+
+              <div class="vc-ch-pair">
+                ${buildKnobMarkup({
+                  ...kGold, id: 'vc-ch1-bi', label: state.controlGang ? 'Bias' : `Bias ${ch1Tag}`, size: state.controlGang ? 58 : 44,
+                  min: 0, max: 10, value: state.ch1.bias, defaultVal: 5, step: 0.05, ticks: 11,
+                  format: (v) => v.toFixed(2),
+                  onChange: (v) => setChannelParam('ch1', 'bias', v)
+                })}
+                ${!state.controlGang ? buildKnobMarkup({
+                  ...kGold, id: 'vc-ch2-bi', label: `Bias ${ch2Tag}`, size: 44,
+                  min: 0, max: 10, value: state.ch2.bias, defaultVal: 5, step: 0.05, ticks: 11,
+                  format: (v) => v.toFixed(2),
+                  onChange: (v) => setChannelParam('ch2', 'bias', v)
+                }) : ''}
+              </div>
+            </div>
+
+            <!-- Core Row 2: Link & Color + Sidechain Dock -->
+            <div class="vc-core-row2">
+              <div class="vc-subbox">
+                <div style="display:flex;justify-content:space-between;font-family:'JetBrains Mono',monospace;font-size:9px;color:#857f74;letter-spacing:0.1em">
+                  <span>DETECTOR &amp; COLOR</span><span>6386</span>
+                </div>
+                <div style="display:flex;justify-content:space-around;align-items:center">
+                  ${buildKnobMarkup({
+                    ...kGold, id: 'vc-link', label: 'Det Link', size: 40,
+                    min: 0, max: 100, value: state.detectorLink, defaultVal: 100, step: 1, ticks: 9,
+                    format: (v) => `${Math.round(v)}%`,
+                    onChange: (v) => setGlobalParam('detectorLink', v, false)
+                  })}
+                  ${buildKnobMarkup({
+                    ...kGold, id: 'vc-thd', label: 'THD / Color', size: 40,
+                    min: 0, max: 200, value: state.thdColor, defaultVal: 100, step: 1, ticks: 11,
+                    format: (v) => `${Math.round(v)}%`,
+                    onChange: (v) => setGlobalParam('thdColor', v, false)
+                  })}
+                </div>
+              </div>
+
+              <div class="vc-subbox">
+                <div style="display:flex;justify-content:space-between;font-family:'JetBrains Mono',monospace;font-size:9px;color:#857f74;letter-spacing:0.1em">
+                  <span>SIDECHAIN CONDITIONING</span>
+                  <span style="color:#d1a763">${state.listen ? 'LISTEN ON' : `${state.tap==='Feedback'?'FB':'FF'} · ${state.source.toUpperCase()}`}</span>
+                </div>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                  ${buildKnobMarkup({
+                    ...kGold, id: 'vc-hpf', label: 'HPF', size: 38,
+                    min: 0, max: 400, value: state.sidechainHpf, defaultVal: 0, step: 1, ticks: 9, isHpf: true,
+                    format: (v) => v < 20 ? 'Off' : `${Math.round(v)} Hz`,
+                    onChange: (v) => setGlobalParam('sidechainHpf', v, false)
+                  })}
+                  ${buildKnobMarkup({
+                    ...kGold, id: 'vc-tilt', label: 'Tilt', size: 38,
+                    min: -6, max: 6, value: state.sidechainTilt, defaultVal: 0, step: 0.1, bipolar: true, ticks: 9,
+                    format: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`,
+                    onChange: (v) => setGlobalParam('sidechainTilt', v, false)
+                  })}
+                  <div style="display:flex;flex-direction:column;gap:5px">
+                    <div style="display:flex;gap:4px">
+                      <button class="vc-pill ${state.tap==='Feedback'?'on-ivory':''}" style="height:21px;padding:0 7px" data-action="set-tap" data-val="Feedback">FB</button>
+                      <button class="vc-pill ${state.tap==='Feed-Forward'?'on-ivory':''}" style="height:21px;padding:0 7px" data-action="set-tap" data-val="Feed-Forward">FF</button>
+                    </div>
+                    <div style="display:flex;gap:4px">
+                      <button class="vc-pill ${state.source==='Internal'?'on-ivory':''}" style="height:21px;padding:0 7px" data-action="set-source" data-val="Internal">INT</button>
+                      <button class="vc-pill ${state.source==='External'?'on-ivory':''}" style="height:21px;padding:0 7px" data-action="set-source" data-val="External">EXT</button>
+                    </div>
+                    <button class="vc-pill ${state.listen?'on-gold':''}" style="height:21px;justify-content:center" data-action="toggle-listen">LISTEN</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- STAGE 3: OUTPUT & PARALLEL -->
+          <div class="vc-stage vc-stage-out">
+            <div class="vc-stage-eyebrow"><span>OUTPUT STAGE</span><span>DRY-OS</span></div>
+
+            <div class="vc-vmeter-wrap">
+              <div style="display:flex;flex-direction:column;gap:12px;flex:1;align-items:center">
+                ${buildKnobMarkup({
+                  ...kGold, id: 'vc-ch1-out', label: `Output ${state.controlGang ? '' : ch1Tag}`, size: state.controlGang ? 50 : 40,
+                  min: -18, max: 18, value: state.ch1.output, defaultVal: 0, step: 0.05, bipolar: true, ticks: 9,
+                  format: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`,
+                  onChange: (v) => setChannelParam('ch1', 'output', v)
+                })}
+                ${!state.controlGang ? buildKnobMarkup({
+                  ...kGold, id: 'vc-ch2-out', label: `Output ${ch2Tag}`, size: 40,
+                  min: -18, max: 18, value: state.ch2.output, defaultVal: 0, step: 0.05, bipolar: true, ticks: 9,
+                  format: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)} dB`,
+                  onChange: (v) => setChannelParam('ch2', 'output', v)
+                }) : ''}
+                ${buildKnobMarkup({
+                  ...kSage, id: 'vc-mix', label: 'Mix', size: 42,
+                  min: 0, max: 100, value: state.mix, defaultVal: 100, step: 1, ticks: 11,
+                  format: (v) => `${Math.round(v)}%`,
+                  onChange: (v) => setGlobalParam('mix', v, false)
+                })}
+              </div>
+              <div class="vc-vmeters" title="Output VU">
+                <div class="vc-vbar"><div class="vc-vbar-fill" id="vc-out-vu1"></div></div>
+                <div class="vc-vbar"><div class="vc-vbar-fill" id="vc-out-vu2"></div></div>
+              </div>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:6px">
+              <button class="vc-pill ${state.autoGain?'on-sage':''}" style="justify-content:space-between" data-action="toggle-autogain">
+                <span>AUTO GAIN</span><span>${state.autoGain?'ON':'OFF'}</span>
+              </button>
+              <button class="vc-pill" style="position:relative;overflow:hidden;justify-content:center;border-color:#6e9478" data-action="level-match">
+                <div class="lm-progress-bar" style="position:absolute;left:0;top:0;bottom:0;background:rgba(110,148,120,0.28);width:${Math.round(state.levelMatchProgress*100)}%"></div>
+                <span style="position:relative">${state.levelMatchActive ? 'MATCHING…' : 'LEVEL-MATCH'}</span>
+              </button>
+              <div id="vc-lufs-readout" style="font-family:'JetBrains Mono',monospace;font-size:9.5px;color:#857f74;text-align:center">
+                IN -18.0 · OUT -18.0 LUFS
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Integrated Calibration Drawer -->
+        <div class="vc-drawer ${state.drawerOpen ? 'open' : ''}">
+          <div class="vc-drawer-inner">
+            <div style="display:flex;flex-direction:column;gap:6px">
+              <div style="display:flex;justify-content:space-between;font-family:'JetBrains Mono',monospace;font-size:9.5px;color:#8c867b">
+                <span>CALIBRATION</span>
+                <button class="vc-pill ${state.calibrationLock?'on-gold':''}" style="height:19px;padding:0 7px;font-size:9px" data-action="toggle-cal-lock">${state.calibrationLock?'LOCKED':'OPEN'}</button>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px">
+                <input class="va-range" type="range" min="-24" max="-10" step="0.5" value="${state.calibration}" data-drawer-range="calibration" />
+                <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:#e6c281;min-width:52px">${state.calibration.toFixed(1)} dB</span>
+              </div>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:6px">
+              <div style="display:flex;justify-content:space-between;font-family:'JetBrains Mono',monospace;font-size:9.5px;color:#8c867b">
+                <span>BALANCE (H2 SYM)</span>
+                <span style="color:#ece8df">${state.balance===0?'0% BALANCED':`${state.balance>0?'+':''}${Math.round(state.balance)}%`}</span>
+              </div>
+              <input class="va-range" type="range" min="-100" max="100" step="1" value="${state.balance}" data-drawer-range="balance" />
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:6px">
+              <div style="display:flex;justify-content:space-between;font-family:'JetBrains Mono',monospace;font-size:9.5px;color:#8c867b">
+                <span>UNIT SEED</span>
+                <button class="vc-pill ${state.seedLock?'on-gold':''}" style="height:19px;padding:0 7px;font-size:9px" data-action="toggle-seed-lock">${state.seedLock?'LOCKED':'OPEN'}</button>
+              </div>
+              <div style="display:flex;gap:5px;align-items:center">
+                <input class="va-seed-input" type="number" min="0" max="9999" value="${state.unitSeed}" data-action="seed-input" style="background:#181715;border-color:#302d28" />
+                <button class="vc-pill" style="height:24px" data-action="seed-rand">RND</button>
+                <button class="vc-pill" style="height:24px" data-action="seed-zero">0</button>
+              </div>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:6px">
+              <div style="display:flex;justify-content:space-between;font-family:'JetBrains Mono',monospace;font-size:9.5px;color:#8c867b">
+                <span>OVERSAMPLING</span>
+                <span style="color:#a9cdb3">${getLatencyLabel()}</span>
+              </div>
+              <div style="display:flex;gap:5px;flex-wrap:wrap">
+                ${['Off','2x','4x','8x'].map(os => `<button class="vc-pill ${state.liveOversampling===os?'on-gold':''}" style="height:22px;padding:0 8px" data-action="set-live-os" data-val="${os}">${os}</button>`).join('')}
+                ${['Min-Phase','Linear-Phase'].map(pm => `<button class="vc-pill ${state.phaseMode===pm?'on-sage':''}" style="height:22px;padding:0 8px" data-action="set-phase" data-val="${pm}">${pm==='Min-Phase'?'MIN':'LIN'}</button>`).join('')}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // ===========================================================================
+  // 8. LIVE 60Hz CANVAS & METER RENDERERS (Zero DOM thrash during animation)
+  // ===========================================================================
+  function drawMeters() {
+    const dbToPct = (db) => clamp(((db + 42) / 42) * 100, 0, 100);
+    const grToPct = (gr) => clamp((gr / 20) * 100, 0, 100);
+
+    if (currentVariant === 'A') {
+      const vu1 = document.getElementById('va-vu1');
+      if (!vu1) return;
+      vu1.style.width = `${dbToPct(sim.outVu1)}%`;
+      document.getElementById('va-vu2').style.width = `${dbToPct(sim.outVu2)}%`;
+      document.getElementById('va-grb1').style.width = `${grToPct(sim.gr1)}%`;
+      document.getElementById('va-grb2').style.width = `${grToPct(sim.gr2)}%`;
+      document.getElementById('va-gr1').textContent = `-${sim.gr1.toFixed(1)} dB`;
+      document.getElementById('va-gr2').textContent = `-${sim.gr2.toFixed(1)} dB`;
+      document.getElementById('va-peak-gr').textContent = `PEAK -${sim.peakGr.toFixed(1)} dB`;
+
+      drawHistoryCanvas('va-history-canvas', {
+        bg: '#101215', grid: '#20242c', text: '#5e6673',
+        stroke1: '#c89b54', fill1: 'rgba(200, 155, 84, 0.16)',
+        stroke2: '#b86b4b'
+      });
+      drawTransferCurve('va-curve-canvas');
+      drawSidechainCurve('va-sc-canvas');
+    } else if (currentVariant === 'B') {
+      const n1 = document.getElementById('vb-gr-needle-1');
+      if (!n1) return;
+      const grDeg = (gr) => 22 - clamp(gr / 20, 0, 1) * 66;
+      const vuDeg = (vu) => -44 + clamp((vu + 36) / 36, 0, 1) * 86;
+      n1.setAttribute('transform', `rotate(${grDeg(sim.gr1).toFixed(1)} 97 94)`);
+      document.getElementById('vb-gr-needle-2').setAttribute('transform', `rotate(${grDeg(sim.gr2).toFixed(1)} 97 94)`);
+      document.getElementById('vb-vu-needle-1').setAttribute('transform', `rotate(${vuDeg(sim.outVu1).toFixed(1)} 97 94)`);
+      document.getElementById('vb-vu-needle-2').setAttribute('transform', `rotate(${vuDeg(sim.outVu2).toFixed(1)} 97 94)`);
+      document.getElementById('vb-gr-txt-1').textContent = `${sim.gr1 > 0.05 ? '-' : ''}${sim.gr1.toFixed(1)} dB GR`;
+      document.getElementById('vb-gr-txt-2').textContent = `${sim.gr2 > 0.05 ? '-' : ''}${sim.gr2.toFixed(1)} dB GR`;
+      document.getElementById('vb-peak-gr').textContent = `PEAK -${sim.peakGr.toFixed(1)} dB`;
+
+      drawHistoryCanvas('vb-history-canvas', {
+        bg: '#f5f6f8', grid: '#dde2e8', text: '#7d8794',
+        stroke1: '#c2452d', fill1: 'rgba(194, 69, 45, 0.12)',
+        stroke2: '#2b5b84'
+      });
+      drawSidechainCurve('vb-sc-canvas', { bg: '#eceff3', axis: '#c8cfd8', stroke: state.listen ? '#c2452d' : '#2b5b84' });
+    } else if (currentVariant === 'C') {
+      const iv1 = document.getElementById('vc-in-vu1');
+      if (!iv1) return;
+      iv1.style.height = `${dbToPct(sim.inVu1)}%`;
+      document.getElementById('vc-in-vu2').style.height = `${dbToPct(sim.inVu2)}%`;
+      document.getElementById('vc-out-vu1').style.height = `${dbToPct(sim.outVu1)}%`;
+      document.getElementById('vc-out-vu2').style.height = `${dbToPct(sim.outVu2)}%`;
+      document.getElementById('vc-gr-l').style.width = `${grToPct(sim.gr1)}%`;
+      document.getElementById('vc-gr-r').style.width = `${grToPct(sim.gr2)}%`;
+      const maxGr = Math.max(sim.gr1, sim.gr2);
+      document.getElementById('vc-gr-big').textContent = `-${maxGr.toFixed(1)} dB`;
+      document.getElementById('vc-lufs-readout').textContent = `IN ${sim.inLufs.toFixed(1)} · OUT ${sim.outLufs.toFixed(1)} LUFS`;
+
+      const warmth = clamp(0.1 + (state.thdColor / 200) * 0.18, 0.08, 0.30);
+      drawHistoryCanvas('vc-history-canvas', {
+        bg: '#0c0c0b', grid: '#1e1d1a', text: '#6e685e',
+        stroke1: '#d1a763', fill1: `rgba(209, 167, 99, ${warmth.toFixed(2)})`,
+        stroke2: '#6e9478'
+      });
+    }
+  }
+
+  function drawHistoryCanvas(id, pal) {
+    const c = document.getElementById(id);
+    if (!c) return;
+    const ctx = c.getContext('2d');
+    const w = c.width, h = c.height;
+    ctx.fillStyle = pal.bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Horizontal dB lines (0, -3, -6, -12, -18 dB)
+    const marks = [0, 3, 6, 12, 18];
+    ctx.font = '9px "JetBrains Mono", monospace';
+    ctx.lineWidth = 1;
+    marks.forEach((db) => {
+      const y = Math.round(6 + (db / 20) * (h - 14)) + 0.5;
+      ctx.strokeStyle = pal.grid;
+      ctx.beginPath(); ctx.moveTo(28, y); ctx.lineTo(w, y); ctx.stroke();
+      ctx.fillStyle = pal.text;
+      ctx.fillText(db === 0 ? '0' : `-${db}`, 4, y + 3);
+    });
+
+    const plotX = 30, plotW = w - 34;
+    // Filled trace for Ch1
+    ctx.beginPath();
+    ctx.moveTo(plotX, 6);
+    for (let i = 0; i < HISTORY_LEN; i++) {
+      const x = plotX + (i / (HISTORY_LEN - 1)) * plotW;
+      const y = 6 + clamp(sim.hist1[i] / 20, 0, 1) * (h - 14);
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(plotX + plotW, 6);
+    ctx.closePath();
+    ctx.fillStyle = pal.fill1;
+    ctx.fill();
+
+    // Ch1 Stroke
+    ctx.beginPath();
+    for (let i = 0; i < HISTORY_LEN; i++) {
+      const x = plotX + (i / (HISTORY_LEN - 1)) * plotW;
+      const y = 6 + clamp(sim.hist1[i] / 20, 0, 1) * (h - 14);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = pal.stroke1;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Ch2 dashed/secondary trace if different
+    if (!state.controlGang || state.detectorLink < 95) {
+      ctx.beginPath();
+      for (let i = 0; i < HISTORY_LEN; i++) {
+        const x = plotX + (i / (HISTORY_LEN - 1)) * plotW;
+        const y = 6 + clamp(sim.hist2[i] / 20, 0, 1) * (h - 14);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = pal.stroke2;
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([3, 2]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  function drawTransferCurve(id) {
+    const c = document.getElementById(id);
+    if (!c) return;
+    const ctx = c.getContext('2d');
+    const w = c.width, h = c.height;
+    ctx.fillStyle = '#101215';
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle 1:1 reference line
+    ctx.strokeStyle = '#252932';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(10, h - 10); ctx.lineTo(w - 10, 10); ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Compute live variable-mu static transfer curve from Ch1 Threshold + Bias + Tap
+    const ch = state.ch1;
+    const threshDb = -4.0 - ch.threshold * 2.35 - (ch.bias - 5) * 0.65;
+    const knee = Math.max(2.0, 9.0 - ch.bias * 0.45);
+    const slope = (0.34 + ch.bias * 0.048) * (state.tap === 'Feed-Forward' ? 1.28 : 1.0);
+
+    ctx.beginPath();
+    for (let px = 0; px <= 60; px++) {
+      const inDb = -36 + (px / 60) * 36;
+      const over = inDb - threshDb;
+      let gr = 0;
+      if (ch.threshold > 0.01) {
+        if (over > -knee * 0.5 && over < knee * 0.5) {
+          const x = (over + knee * 0.5) / knee;
+          gr = x * x * knee * 0.5 * slope;
+        } else if (over >= knee * 0.5) {
+          gr = over * slope;
+        }
+      }
+      const outDb = inDb - gr;
+      const x = 10 + (px / 60) * (w - 20);
+      const y = (h - 10) - clamp((outDb + 36) / 36, 0, 1) * (h - 20);
+      if (px === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = '#c89b54';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Live operating dot
+    const curIn = clamp(sim.inVu1 + state.ch1.input, -36, 0);
+    const curOut = clamp(curIn - sim.gr1, -36, 0);
+    const dx = 10 + ((curIn + 36) / 36) * (w - 20);
+    const dy = (h - 10) - ((curOut + 36) / 36) * (h - 20);
+    ctx.fillStyle = '#e8a78c';
+    ctx.beginPath(); ctx.arc(dx, dy, 3.2, 0, Math.PI * 2); ctx.fill();
+  }
+
+  function drawSidechainCurve(id, pal) {
+    const c = document.getElementById(id);
+    if (!c) return;
+    const theme = pal || { bg: '#121417', axis: '#252932', stroke: state.listen ? '#e7c68c' : '#8b9ab0' };
+    const ctx = c.getContext('2d');
+    const w = c.width, h = c.height;
+    ctx.fillStyle = theme.bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // 0 dB center axis
+    ctx.strokeStyle = theme.axis;
+    ctx.beginPath(); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2); ctx.stroke();
+
+    ctx.beginPath();
+    for (let i = 0; i <= 50; i++) {
+      const f = 20 * Math.pow(1000, i / 50); // 20 Hz to 20 kHz log
+      let db = 0;
+      if (state.sidechainHpf >= 20) {
+        const r = state.sidechainHpf / f;
+        db -= 10 * Math.log10(1 + Math.pow(r, 4)); // 12 dB/oct SVF HPF
+      }
+      // 6 dB/oct tilt around 1 kHz
+      db += state.sidechainTilt * clamp(Math.log2(f / 1000) / 3.2, -1, 1);
+      const x = (i / 50) * w;
+      const y = h / 2 - clamp(db, -18, 12) * (h / 32);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = theme.stroke;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+  }
+
+  // ===========================================================================
+  // 9. VARIANT ROUTING & EVENT DELEGATION
+  // ===========================================================================
+  const VARIANTS = [
+    { key: 'A', name: 'Precision Slate', subtitle: 'Variant A — Precision Slate (Architectural Telemetry Console)', stage: 'dark' },
+    { key: 'B', name: 'Alabaster Lab',   subtitle: 'Variant B — Alabaster Lab (Tactile Daylight Mastering Instrument)', stage: 'light' },
+    { key: 'C', name: 'Obsidian Studio', subtitle: 'Variant C — Obsidian Studio (Warm Carbon Signal-Flow)', stage: 'warm' }
+  ];
+
+  function readVariantFromUrl() {
+    const p = new URLSearchParams(window.location.search).get('variant');
+    const up = p ? p.toUpperCase() : 'A';
+    return VARIANTS.some(v => v.key === up) ? up : 'A';
+  }
+
+  let currentVariant = readVariantFromUrl();
+
+  function setVariant(key) {
+    currentVariant = key;
+    const url = new URL(window.location.href);
+    url.searchParams.set('variant', key);
+    try { history.replaceState(null, '', url.toString()); } catch (_) {}
+    render();
+  }
+
+  function cycleVariant(dir) {
+    const idx = VARIANTS.findIndex(v => v.key === currentVariant);
+    const next = VARIANTS[(idx + dir + VARIANTS.length) % VARIANTS.length];
+    setVariant(next.key);
+  }
+
+  function updateStateStrip() {
+    const strip = document.getElementById('state-strip');
+    if (!strip) return;
+    const note = state.levelMatchNote ? ` · [${state.levelMatchNote}]` : '';
+    strip.innerHTML = `
+      <span>PRESET: <strong>${state.preset}</strong> (${state.abSlot}) · ${state.topology} · ${state.controlGang ? 'GANG' : 'SPLIT'} · LINK ${Math.round(state.detectorLink)}%</span>
+      <span>OS: ${state.liveOversampling}/${state.renderOversampling} ${state.phaseMode} (${getLatencyLabel()}) · CAL ${state.calibration.toFixed(1)} dBFS ${state.calibrationLock ? '[LOCK]' : ''} · SEED ${state.unitSeed} ${state.seedLock ? '[LOCK]' : ''}${note}</span>
+    `;
+  }
+
+  function render() {
+    knobRegistry.clear();
+    const vMeta = VARIANTS.find(v => v.key === currentVariant);
+    document.body.className = vMeta.stage === 'light' ? 'stage-light' : (vMeta.stage === 'warm' ? 'stage-warm' : '');
+    document.getElementById('proto-subtitle').textContent = vMeta.subtitle;
+    document.getElementById('dock-label').textContent = `${vMeta.key} (${vMeta.name})`;
+
+    const app = document.getElementById('app');
+    if (currentVariant === 'A') app.innerHTML = renderVariantA();
+    else if (currentVariant === 'B') app.innerHTML = renderVariantB();
+    else app.innerHTML = renderVariantC();
+
+    document.getElementById('plugin-stage').style.transform = `scale(${state.scale})`;
+    updateStateStrip();
+    drawMeters();
+  }
+
+  // Click actions inside plugin
+  document.getElementById('app').addEventListener('click', (e) => {
+    const el = e.target.closest('[data-action]');
+    if (!el) return;
+    const act = el.dataset.action;
+    const presetNames = Object.keys(PRESETS);
+
+    switch (act) {
+      case 'preset-prev': {
+        const i = (presetNames.indexOf(state.preset) - 1 + presetNames.length) % presetNames.length;
+        loadPreset(presetNames[i]);
+        break;
+      }
+      case 'preset-next': {
+        const i = (presetNames.indexOf(state.preset) + 1) % presetNames.length;
+        loadPreset(presetNames[i]);
+        break;
+      }
+      case 'ab-toggle': toggleAB(); break;
+      case 'ab-copy': copyAB(); break;
+      case 'undo': undo(); break;
+      case 'redo': redo(); break;
+      case 'toggle-delta': setGlobalParam('delta', !state.delta); render(); break;
+      case 'toggle-bypass': setGlobalParam('bypass', !state.bypass); render(); break;
+      case 'toggle-drawer': state.drawerOpen = !state.drawerOpen; render(); break;
+      case 'toggle-gang': setGlobalParam('controlGang', !state.controlGang); render(); break;
+      case 'set-topo': setGlobalParam('topology', el.dataset.val); render(); break;
+      case 'set-tap': setGlobalParam('tap', el.dataset.val); render(); break;
+      case 'set-source': setGlobalParam('source', el.dataset.val); render(); break;
+      case 'toggle-listen': setGlobalParam('listen', !state.listen); render(); break;
+      case 'toggle-autogain': setGlobalParam('autoGain', !state.autoGain); render(); break;
+      case 'level-match': triggerLevelMatch(); break;
+      case 'toggle-cal-lock': state.calibrationLock = !state.calibrationLock; render(); break;
+      case 'toggle-seed-lock': state.seedLock = !state.seedLock; render(); break;
+      case 'seed-rand': state.unitSeed = Math.floor(1 + Math.random() * 9998); render(); break;
+      case 'seed-zero': state.unitSeed = 0; render(); break;
+      case 'set-live-os': state.liveOversampling = el.dataset.val; render(); break;
+      case 'set-render-os': state.renderOversampling = el.dataset.val; render(); break;
+      case 'set-phase': state.phaseMode = el.dataset.val; render(); break;
+      case 'set-ch-time':
+        setChannelParam(el.dataset.ch, 'time', Number(el.dataset.val), true);
+        render();
+        break;
+      case 'set-vc-tch':
+        state.vcTimeCh = el.dataset.val;
+        render();
+        break;
+    }
+  });
+
+  // Select / Range / Number inputs inside plugin
+  document.getElementById('app').addEventListener('change', (e) => {
+    const el = e.target;
+    if (el.dataset.action === 'preset-select') {
+      loadPreset(el.value);
+    } else if (el.dataset.action === 'seed-input') {
+      state.unitSeed = clamp(Math.round(Number(el.value) || 0), 0, 9999);
+      render();
+    }
+  });
+
+  document.getElementById('app').addEventListener('input', (e) => {
+    const el = e.target;
+    if (el.dataset.varCh) {
+      setChannelParam(el.dataset.varCh, el.dataset.varKey, parseFloat(el.value), false);
+      render();
+    } else if (el.dataset.drawerRange) {
+      const k = el.dataset.drawerRange;
+      state[k] = parseFloat(el.value);
+      if (k === 'balance') syncSlot();
+      render();
+    }
+  });
+
+  // Floating Prototype Switcher controls
+  document.getElementById('btn-prev').addEventListener('click', () => cycleVariant(-1));
+  document.getElementById('btn-next').addEventListener('click', () => cycleVariant(1));
+  document.getElementById('sim-source').addEventListener('change', (e) => {
+    state.simSource = e.target.value;
+    sim.peakGr = 0;
+  });
+  document.querySelectorAll('.dock-scale-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.dock-scale-btn').forEach(b => b.classList.remove('on'));
+      btn.classList.add('on');
+      state.scale = parseFloat(btn.dataset.scale);
+      document.getElementById('plugin-stage').style.transform = `scale(${state.scale})`;
+    });
+  });
+
+  // Keyboard ← / → variant switching (ignored while typing in inputs)
+  document.addEventListener('keydown', (e) => {
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return;
+    if (e.key === 'ArrowLeft') { e.preventDefault(); cycleVariant(-1); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); cycleVariant(1); }
+  });
+
+  // 60 Hz simulation loop
+  let lastTs = performance.now();
+  function tick(ts) {
+    const dt = Math.min(0.05, (ts - lastTs) / 1000);
+    lastTs = ts;
+    stepSimulation(dt);
+    drawMeters();
+    requestAnimationFrame(tick);
+  }
+
+  // Pre-seed 3 seconds of rolling GR history so meters & traces are alive on frame 1
+  for (let i = 0; i < HISTORY_LEN; i++) {
+    stepSimulation(1 / 60);
+  }
+
+  render();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

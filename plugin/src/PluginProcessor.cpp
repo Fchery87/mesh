@@ -1,9 +1,28 @@
 #include "PluginProcessor.h"
 
+#include "PluginEditor.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstring>
+
+namespace {
+
+float blockRmsDb(const float* samples, int numSamples) noexcept {
+    if ((samples == nullptr) || (numSamples <= 0)) {
+        return -120.0f;
+    }
+    double energy = 0.0;
+    for (int i = 0; i < numSamples; ++i) {
+        const double value = static_cast<double>(samples[i]);
+        energy += value * value;
+    }
+    const double rms = std::sqrt(energy / static_cast<double>(numSamples));
+    return static_cast<float>(20.0 * std::log10(std::max(rms, 1.0e-6)));
+}
+
+} // namespace
 
 namespace {
 
@@ -107,6 +126,11 @@ MeshAudioProcessor::MeshAudioProcessor()
         }
     }
     vst3Extensions_ = std::make_unique<Vst3Extensions>(gainReductionDb_);
+    for (int channel = 0; channel < 2; ++channel) {
+        inputRmsDb_[channel].store(-120.0f);
+        outputRmsDb_[channel].store(-120.0f);
+        channelGrDb_[channel].store(0.0f);
+    }
     initialiseSlots();
 }
 
@@ -208,6 +232,11 @@ void MeshAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     if (auto* mainBus = getBus(false, 0)) {
         engine_.setMono(mainBus->getNumberOfChannels() == 1);
     }
+    for (int channel = 0; channel < 2; ++channel) {
+        inputRmsDb_[channel].store(-120.0f);
+        outputRmsDb_[channel].store(-120.0f);
+        channelGrDb_[channel].store(0.0f);
+    }
     prepared_ = true;
     paramsDirty_.store(true);
     applyEngineParams();
@@ -261,6 +290,8 @@ void MeshAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
     }
     float* channels[2] = {main.getWritePointer(0),
                           (numChannels > 1) ? main.getWritePointer(1) : nullptr};
+    const float inputRms0 = blockRmsDb(channels[0], numSamples);
+    const float inputRms1 = (numChannels > 1) ? blockRmsDb(channels[1], numSamples) : inputRms0;
 
     const float* sidechain[2] = {nullptr, nullptr};
     int sidechainChannels = 0;
@@ -281,6 +312,14 @@ void MeshAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
     }
     gainReductionDb_.store(std::max(cell_.gainReductionDb(0), cell_.gainReductionDb(1)));
 
+    inputRmsDb_[0].store(inputRms0);
+    inputRmsDb_[1].store(inputRms1);
+    outputRmsDb_[0].store(blockRmsDb(channels[0], numSamples));
+    outputRmsDb_[1].store((numChannels > 1) ? blockRmsDb(channels[1], numSamples)
+                                            : outputRmsDb_[0].load());
+    channelGrDb_[0].store(cell_.gainReductionDb(0));
+    channelGrDb_[1].store((numChannels > 1) ? cell_.gainReductionDb(1) : channelGrDb_[0].load());
+
     if (meteringActive_) {
         inputLufsDb_.store(engine_.inputLufs());
         outputLufsDb_.store(engine_.outputLufs());
@@ -299,6 +338,48 @@ juce::AudioProcessorParameter* MeshAudioProcessor::getBypassParameter() const {
 
 juce::VST3ClientExtensions* MeshAudioProcessor::getVST3ClientExtensions() {
     return vst3Extensions_.get();
+}
+
+juce::AudioProcessorEditor* MeshAudioProcessor::createEditor() {
+    return new MeshAudioProcessorEditor(*this);
+}
+
+void MeshAudioProcessor::beginParameterGesture(const juce::String& parameterID) {
+    undoManager_.beginNewTransaction();
+    if (auto* parameter = apvts_.getParameter(parameterID)) {
+        parameter->beginChangeGesture();
+    }
+    if (rawBool(mesh_ids::controlGang)) {
+        const auto companion = companionParameterId(parameterID);
+        if (companion.isNotEmpty()) {
+            if (auto* parameter = apvts_.getParameter(companion)) {
+                parameter->beginChangeGesture();
+            }
+        }
+    }
+}
+
+void MeshAudioProcessor::endParameterGesture(const juce::String& parameterID) {
+    if (auto* parameter = apvts_.getParameter(parameterID)) {
+        parameter->endChangeGesture();
+    }
+    if (rawBool(mesh_ids::controlGang)) {
+        const auto companion = companionParameterId(parameterID);
+        if (companion.isNotEmpty()) {
+            if (auto* parameter = apvts_.getParameter(companion)) {
+                parameter->endChangeGesture();
+            }
+        }
+    }
+}
+
+void MeshAudioProcessor::setParameterToDefault(const juce::String& parameterID) {
+    if (auto* parameter = apvts_.getParameter(parameterID)) {
+        const auto value = parameter->convertFrom0to1(parameter->getDefaultValue());
+        beginParameterGesture(parameterID);
+        setGangedParameterValue(parameterID, value);
+        endParameterGesture(parameterID);
+    }
 }
 
 void MeshAudioProcessor::setNonRealtime(bool isNonRealtime) noexcept {

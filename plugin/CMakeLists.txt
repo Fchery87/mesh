@@ -13,10 +13,30 @@ FetchContent_MakeAvailable(JUCE)
 # Shared processor/parameter/state code, linked by the plugin wrapper and by the
 # headless mesh_plugin_tests.
 add_library(mesh_plugin_core STATIC
+    src/FactoryPresets.cpp
+    src/FactoryPresets.h
     src/ParameterLayout.cpp
     src/ParameterLayout.h
+    src/PluginEditor.cpp
+    src/PluginEditor.h
     src/PluginProcessor.cpp
     src/PluginProcessor.h
+    src/ui/MeshLookAndFeel.cpp
+    src/ui/MeshLookAndFeel.h
+    src/ui/MeshPalette.h
+    src/ui/MeshValueFormat.h
+    src/ui/RotaryKnob.cpp
+    src/ui/RotaryKnob.h
+    src/ui/SegmentedControl.cpp
+    src/ui/SegmentedControl.h
+    src/ui/SetupDrawer.cpp
+    src/ui/SetupDrawer.h
+    src/ui/SidechainPlot.cpp
+    src/ui/SidechainPlot.h
+    src/ui/TelemetryPanel.cpp
+    src/ui/TelemetryPanel.h
+    src/ui/TogglePill.cpp
+    src/ui/TogglePill.h
 )
 target_include_directories(mesh_plugin_core PUBLIC src)
 target_compile_definitions(mesh_plugin_core PRIVATE

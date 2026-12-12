@@ -9,7 +9,10 @@
 
 #include <doctest/doctest.h>
 
+#include "FactoryPresets.h"
+#include "PluginEditor.h"
 #include "PluginProcessor.h"
+#include "ui/MeshValueFormat.h"
 
 namespace {
 
@@ -344,6 +347,9 @@ TEST_CASE("Metadata, parameters and programs contain no forbidden trademarks") {
         }
         for (int program = 0; program < processor.getNumPrograms(); ++program) {
             REQUIRE_FALSE(processor.getProgramName(program).containsIgnoreCase(name));
+        }
+        for (const auto& presetName : mesh::presets::names()) {
+            REQUIRE_FALSE(presetName.containsIgnoreCase(name));
         }
     }
 }
@@ -805,5 +811,125 @@ TEST_CASE("Hostile input, rapid automation and non-realtime toggles stay finite"
         }
         processor.processBlock(buffer, midi);
         REQUIRE(mainOutputIsFinite());
+    }
+}
+
+TEST_CASE("Numeric entry parser clamps, snaps HPF and rejects garbage") {
+    float value = 0.0f;
+    REQUIRE(mesh::ui::parseParameterText("+3.5 dB", -20.0f, 20.0f, false, value));
+    REQUIRE(value == doctest::Approx(3.5f));
+    REQUIRE(mesh::ui::parseParameterText("12.5 Hz", 0.0f, 400.0f, true, value));
+    REQUIRE(value == doctest::Approx(20.0f));
+    REQUIRE(mesh::ui::parseParameterText("999", 0.0f, 10.0f, false, value));
+    REQUIRE(value == doctest::Approx(10.0f));
+    REQUIRE(mesh::ui::parseParameterText("4.90", 0.0f, 10.0f, false, value));
+    REQUIRE(value == doctest::Approx(4.9f).epsilon(0.001));
+    REQUIRE_FALSE(mesh::ui::parseParameterText("abc", 0.0f, 10.0f, false, value));
+    REQUIRE_FALSE(mesh::ui::parseParameterText("-", 0.0f, 10.0f, false, value));
+    REQUIRE_FALSE(mesh::ui::parseParameterText("", 0.0f, 10.0f, false, value));
+}
+
+TEST_CASE("Factory presets load and respect Calibration and Unit Seed locks") {
+    REQUIRE(mesh::presets::names().size() == 6);
+    REQUIRE(mesh::presets::create("Mix Bus Glue").isValid());
+    REQUIRE_FALSE(mesh::presets::create("Does Not Exist").isValid());
+
+    MeshAudioProcessor processor;
+    setValue(processor, mesh_ids::calibration, -12.0f);
+    setValue(processor, mesh_ids::calibrationLock, 1.0f);
+    setValue(processor, mesh_ids::unitSeed, 42.0f);
+    setValue(processor, mesh_ids::seedLock, 1.0f);
+
+    for (const auto& name : mesh::presets::names()) {
+        REQUIRE(processor.loadPresetState(mesh::presets::create(name)));
+        REQUIRE(rawValue(processor, mesh_ids::calibration) == doctest::Approx(-12.0f));
+        REQUIRE(rawValue(processor, mesh_ids::unitSeed) == doctest::Approx(42.0f));
+    }
+
+    REQUIRE(processor.loadPresetState(mesh::presets::create("Mix Bus Glue")));
+    REQUIRE(rawValue(processor, mesh_ids::chInput[0]) == doctest::Approx(3.0f));
+    REQUIRE(rawValue(processor, mesh_ids::chThreshold[0]) == doctest::Approx(4.9f));
+    REQUIRE(rawValue(processor, mesh_ids::chBias[0]) == doctest::Approx(5.6f));
+    REQUIRE(rawValue(processor, mesh_ids::chTime[0]) == doctest::Approx(1.0f));
+    REQUIRE(rawValue(processor, mesh_ids::chOutput[0]) == doctest::Approx(1.8f));
+    REQUIRE(rawValue(processor, mesh_ids::thdColor) == doctest::Approx(105.0f));
+    REQUIRE(rawValue(processor, mesh_ids::sidechainHpf) == doctest::Approx(90.0f));
+    REQUIRE(rawValue(processor, mesh_ids::sidechainTilt) == doctest::Approx(-1.0f));
+    REQUIRE(rawValue(processor, mesh_ids::autoGain) == doctest::Approx(1.0f));
+
+    // Unlocked targets accept the preset's Calibration and Unit Seed.
+    setValue(processor, mesh_ids::calibrationLock, 0.0f);
+    setValue(processor, mesh_ids::seedLock, 0.0f);
+    REQUIRE(processor.loadPresetState(mesh::presets::create("Mix Bus Glue")));
+    REQUIRE(rawValue(processor, mesh_ids::calibration) == doctest::Approx(-18.0f));
+    REQUIRE(rawValue(processor, mesh_ids::unitSeed) == doctest::Approx(104.0f));
+}
+
+TEST_CASE("Editor creates, paints, resizes and toggles the Drawer") {
+    MeshAudioProcessor processor;
+    processor.prepareToPlay(48000.0, 512);
+    REQUIRE(processor.hasEditor());
+    std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
+    REQUIRE(editor != nullptr);
+    auto* meshEditor = dynamic_cast<MeshAudioProcessorEditor*>(editor.get());
+    REQUIRE(meshEditor != nullptr);
+
+    const std::pair<int, int> sizes[] = {
+        {765, 423}, {1020, 564}, {1275, 705}, {1530, 846}, {2040, 1128}};
+    for (const auto& [width, height] : sizes) {
+        editor->setSize(width, height);
+        REQUIRE(editor->getWidth() == width);
+        REQUIRE(editor->getHeight() == height);
+        const auto snapshot = editor->createComponentSnapshot(editor->getLocalBounds());
+        REQUIRE(snapshot.isValid());
+        REQUIRE(meshEditor->contentFits());
+    }
+
+    editor->setSize(1020, 564);
+    meshEditor->setDrawerOpen(true);
+    REQUIRE(meshEditor->isDrawerOpen());
+    editor->setSize(1020, 700);
+    REQUIRE(meshEditor->contentFits());
+    const auto openSnapshot = editor->createComponentSnapshot(editor->getLocalBounds());
+    REQUIRE(openSnapshot.isValid());
+    meshEditor->setDrawerOpen(false);
+    REQUIRE_FALSE(meshEditor->isDrawerOpen());
+}
+
+TEST_CASE("Rapid editor creation and destruction during audio stays safe") {
+    MeshAudioProcessor processor;
+    processor.prepareToPlay(48000.0, 256);
+    juce::AudioBuffer<float> buffer(2, 256);
+    juce::MidiBuffer midi;
+    fillSine(buffer);
+    for (int iteration = 0; iteration < 8; ++iteration) {
+        std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
+        REQUIRE(editor != nullptr);
+        editor->setSize(1020, 564);
+        processor.processBlock(buffer, midi);
+        REQUIRE(bufferIsFinite(buffer));
+        if (auto* meshEditor = dynamic_cast<MeshAudioProcessorEditor*>(editor.get())) {
+            meshEditor->setDrawerOpen((iteration % 2) != 0);
+        }
+    }
+}
+
+TEST_CASE("Preset loads while the Drawer is toggled stay safe") {
+    MeshAudioProcessor processor;
+    processor.prepareToPlay(48000.0, 512);
+    std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
+    REQUIRE(editor != nullptr);
+    auto* meshEditor = dynamic_cast<MeshAudioProcessorEditor*>(editor.get());
+    REQUIRE(meshEditor != nullptr);
+
+    juce::AudioBuffer<float> buffer(2, 512);
+    juce::MidiBuffer midi;
+    const auto presetNames = mesh::presets::names();
+    for (int iteration = 0; iteration < presetNames.size(); ++iteration) {
+        meshEditor->setDrawerOpen((iteration % 2) != 0);
+        REQUIRE(processor.loadPresetState(mesh::presets::create(presetNames[iteration])));
+        fillSine(buffer);
+        processor.processBlock(buffer, midi);
+        REQUIRE(bufferIsFinite(buffer));
     }
 }

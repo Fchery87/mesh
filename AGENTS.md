@@ -21,7 +21,7 @@ Mesh is a low-CPU, DAW-agnostic VST3 variable-mu tube leveler for personal studi
 The scaffold landed in Ticket 01 and the JUCE shell in Ticket 07: `dsp/`, `plugin/`, `tests/`, and `tools/analysis/` exist and build.
 
 - `dsp/`: standalone C++20 DSP library (`mesh_dsp`), including the `IGainCell` interface, variable-mu engine, the Off/2x/4x/8x minimum-phase/linear-phase oversampler, the transformer/output tone chain, and the stereo/M-S + sidechain routing layer.
-- `plugin/`: JUCE 9 VST3 and Standalone wrapper (`mesh_plugin_core`), parameter tree, versioned state/presets/A-B/Undo, PreSonus GR extension, and (ticket 08) the HiDPI vector UI.
+- `plugin/`: JUCE 9 VST3 and Standalone wrapper (`mesh_plugin_core`), parameter tree, versioned state/presets/A-B/Undo, PreSonus GR extension, the `PluginEditor` UI (Precision Slate), and factory presets. `plugin/src/ui/` holds vector controls, the 60 Hz telemetry panel, the setup Drawer and the studio look.
 - `tests/`: C++ unit tests (`mesh_dsp_tests`), headless render CLI (`mesh_render`), headless JUCE processor suite (`mesh_plugin_tests`), and the JUCE-free guard.
 - `third_party/doctest/`: vendored MIT single-header test framework (pinned `v2.5.3`).
 - `tools/analysis/`: `uv`-managed Python scripts that plot GR curves, step responses, frequency response, THD, aliasing, and phase/null checks.
@@ -32,6 +32,7 @@ The scaffold landed in Ticket 01 and the JUCE shell in Ticket 07: `dsp/`, `plugi
 ## Architecture and data
 
 - **Layers** — The JUCE processor reads host parameters and drives the standalone engine. Audio processing stays in the DSP library.
+- **UI** — `plugin/src/PluginEditor.cpp` lays out the Precision Slate panel; `plugin/src/ui/` holds the vector controls, the 60 Hz telemetry and the setup Drawer. The editor only reads atomics written by `processBlock`; never paint or allocate from the audio thread.
 - **Data shapes** — `dsp/include/mesh_dsp/params.h` defines ChannelParams, GlobalParams, EngineConfig and EngineParams. Host controls live in `plugin/src/ParameterLayout.cpp`.
 - **State changes** — `plugin/src/PluginProcessor.cpp` writes and checks stateVersion 1. Cover saved-state compatibility before changing parameter IDs or the version.
 - **Units** — Input and output gains use dB. Threshold and bias use a 0–10 scale. Audio buffers are planar.
@@ -57,7 +58,7 @@ Note: `cmake`, `ninja`, `cl`, and `clang-format` live inside Visual Studio 2022 
 | Build (debug) | `scripts\cmake-vs.cmd --build --preset debug` (verified) |
 | Build (release) | `scripts\cmake-vs.cmd --build --preset release` (verified) |
 | Configure + build + test | `scripts\cmake-vs.cmd --workflow --preset release` (verified; also `debug`) |
-| Test (all) | `scripts\ctest-vs.cmd --preset debug` (verified; 103 DSP cases, 20 JUCE processor cases, 17/17 CTest tests in debug and release, including pluginval, the Python analysis and full-report gates) |
+| Test (all) | `scripts\ctest-vs.cmd --preset debug` (verified; 103 DSP cases, 25 JUCE processor/UI cases, 17/17 CTest tests in debug and release, including pluginval, the Python analysis and full-report gates) |
 | Test (one) | `scripts\ctest-vs.cmd --preset release -R mesh_dsp_tests` (see CPU benchmark note above, also supports `-R mesh_plugin_tests` and `-R mesh_pluginval`) |
 | Plugin build outputs | `build\<preset>\plugin\Mesh_artefacts\<config>\VST3\Mesh.vst3` and `...\Standalone\Mesh.exe` (verified; JUCE is fetched into `build/<preset>/_deps`) |
 | Validate VST3 (pluginval) | `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run-pluginval.ps1 -Configuration release` (verified; pluginval v1.0.4 pinned with SHA-256, strictness 10, 44.1-192 kHz, buffers 1-4096) |
