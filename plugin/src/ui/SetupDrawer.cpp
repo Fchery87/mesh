@@ -4,6 +4,7 @@
 #include "MeshValueFormat.h"
 #include "ParameterLayout.h"
 #include "PluginProcessor.h"
+#include "mesh_dsp/params.h"
 
 namespace mesh::ui {
 namespace {
@@ -30,7 +31,7 @@ SetupDrawer::SetupDrawer(MeshAudioProcessor& processor, MeshLookAndFeel& lookAnd
 
     calibration_.setSliderStyle(juce::Slider::LinearHorizontal);
     calibration_.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-    calibration_.setRange(-24.0, -10.0, 0.1);
+    calibration_.setRange(mesh_dsp::kCalibrationMinDbfs, mesh_dsp::kCalibrationMaxDbfs, 0.1);
     calibrationAttachment_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
         processor_.valueTreeState(), mesh_ids::calibration, calibration_);
     calibration_.onValueChange = [this] {
@@ -131,7 +132,7 @@ void SetupDrawer::commitSeed() {
         return;
     }
     seedEditing_ = false;
-    const int value = juce::jlimit(0, 9999, seedEditor_.getText().getIntValue());
+    const int value = juce::jlimit(0, mesh_dsp::kUnitSeedMax, seedEditor_.getText().getIntValue());
     processor_.beginParameterGesture(mesh_ids::unitSeed);
     processor_.setGangedParameterValue(mesh_ids::unitSeed, static_cast<float>(value));
     processor_.endParameterGesture(mesh_ids::unitSeed);
@@ -156,7 +157,7 @@ void SetupDrawer::paint(juce::Graphics& g) {
     for (int i = 0; i < 4; ++i) {
         const float cellWidth = available * (weights[i] / totalWeight);
         if (i > 0) {
-            g.setColour(juce::Colour(0xff22262d));
+            g.setColour(colour(drawerDivider));
             g.drawLine(x - gap * 0.5f, 12.0f, x - gap * 0.5f,
                        static_cast<float>(getHeight()) - 12.0f, 1.0f);
         }

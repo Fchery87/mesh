@@ -226,6 +226,8 @@ def measure_static_gr(renderer: Renderer, outdir: Path, rate: int) -> Metric:
             "--freq", "1000",
             "--seconds", "0.8",
             "--rate", str(rate),
+            "--cell", "varmu",
+            "--threshold", "8",
             "--thd", "0",
         )
         signal = mono(samples)
@@ -698,20 +700,29 @@ def measure_aliasing(renderer: Renderer, outdir: Path, rate: int, has_oversampli
             "--signal", "sine",
             "--db", str(level_dbfs),
             "--freq", str(tone_hz),
-            "--seconds", "1.0",
+            "--seconds", "1.5",
             "--rate", str(rate),
+            "--cell", "varmu",
+            "--reduction-db", "15",
             "--oversampling", "4",
             "--phase", phase,
-            "--thd", "0",
+            "--thd", "1",
         )
-        signal = mono(samples)[int(0.1 * rate) :]
+        signal = mono(samples)[int(0.5 * rate) :]
         window = windows.blackmanharris(int(0.5 * rate))
         segment = signal[: window.size] * window
         magnitudes = 2.0 * np.abs(np.fft.rfft(segment)) / float(np.sum(window))
         bins = np.fft.rfftfreq(window.size, d=1.0 / rate)
         levels = np.array([amplitude_to_db(value) for value in magnitudes])
 
-        excluded = (np.abs(bins - tone_hz) < 500.0) | (bins < 20.0)
+        # Exclude the 10 kHz fundamental and its in-band 20 kHz 2nd harmonic
+        # (non-aliased harmonic distortion), measuring only aliased components.
+        excluded = (
+            (np.abs(bins - tone_hz) < 500.0)
+            | (np.abs(bins - (2.0 * tone_hz)) < 500.0)
+            | (bins < 20.0)
+            | (bins > 20000.0)
+        )
         candidates = levels[~excluded]
         floor = float(np.max(candidates)) if candidates.size else DB_FLOOR
         if floor > worst_floor:
@@ -741,7 +752,10 @@ def measure_aliasing(renderer: Renderer, outdir: Path, rate: int, has_oversampli
         detail=(
             "no oversampler in the engine yet; this is the clean-source FFT floor"
             if not has_oversampling
-            else f"10 kHz at -6 dBFS, 4x oversampling, both phase modes; worst is {worst_phase}-phase"
+            else (
+                f"10 kHz at -6 dBFS, 15 dB GR, Color 100%, 4x oversampling, both phase modes; "
+                f"worst is {worst_phase}-phase"
+            )
         ),
         threshold="<= -90 dBFS",
         plot=plot,
@@ -1050,16 +1064,16 @@ def measure_auto_gain(
         "--signal", "pink",
         "--db", "-18",
         "--noise-seed", "7",
-        "--seconds", "8.0",
+        "--seconds", "4.0",
         "--rate", str(rate),
         "--cell", "varmu",
-        "--reduction-db", "6",
+        "--threshold", "9",
         "--thd", "0",
     )
     bypass = renderer.render("autogain_bypass", *common, "--mix", "0")
     auto = renderer.render("autogain_on", *common, "--auto-gain")
-    reference = amplitude_to_db(rms(mono(bypass)))
-    measured = amplitude_to_db(rms(mono(auto)))
+    reference = amplitude_to_db(rms(mono(bypass)[4096:]))
+    measured = amplitude_to_db(rms(mono(auto)[4096:]))
     error = measured - reference
     available = has_mix and has_auto_gain
     return Metric(
@@ -1356,7 +1370,7 @@ def main(argv: list[str] | None = None) -> int:
                 ("--tap", "feedforward"), (*probe, "--cell", "varmu", "--threshold", "8")
             ),
             "auto gain": renderer.flag_has_effect(
-                ("--auto-gain",), (*probe, "--cell", "varmu", "--reduction-db", "6")
+                ("--auto-gain",), (*probe, "--cell", "varmu", "--threshold", "9")
             ),
             "THD/color": renderer.flag_has_effect(
                 ("--thd", "2"), (*probe, "--cell", "varmu", "--reduction-db", "6")
@@ -1396,10 +1410,9 @@ def main(argv: list[str] | None = None) -> int:
         metadata = {
             "renderer": str(renderer_path),
             "engine_stage": (
-                "ticket 04: pre-allocated Off/2x/4x/8x minimum-phase IIR and linear-phase FIR "
-                "oversampling, in-domain Mix/Delta, integer-delay Mix=0/True Bypass. The step "
-                "metric runs the cell at 96 kHz with --oversampling 1 (the verified table rate); "
-                "the default plugin cell install lands in ticket 07/08"
+                "v1 DSP core: Koren 6386 variable-mu cell, 10-row double-precision timing network, "
+                "Off/2x/4x/8x Min-Phase IIR and Linear-Phase FIR oversampling, in-domain Mix/Delta, "
+                "transformers + tube output stage, M/S + sidechain EQ/Listen, static analytical Auto Gain"
             ),
             "python": platform.python_version(),
             "numpy": np.__version__,

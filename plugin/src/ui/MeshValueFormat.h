@@ -4,33 +4,33 @@
 
 #include <juce_core/juce_core.h>
 
+#include "mesh_dsp/params.h"
+#include "mesh_dsp/timing_network.h"
+
 namespace mesh::ui {
 
 struct TimeModeInfo {
     const char* id;
-    float attackMinMs;
-    float attackMaxMs;
-    float releaseMinMs;
-    float releaseMaxMs;
     bool programDependent;
     bool variable;
 };
 
 inline constexpr TimeModeInfo kTimeModes[10] = {
-    {"1", 0.2f, 0.2f, 300.0f, 300.0f, false, false},
-    {"2", 0.2f, 0.2f, 800.0f, 800.0f, false, false},
-    {"3", 0.4f, 0.4f, 2000.0f, 2000.0f, false, false},
-    {"4", 0.8f, 0.8f, 5000.0f, 5000.0f, false, false},
-    {"5", 0.4f, 0.4f, 2000.0f, 10000.0f, true, false},
-    {"6", 0.2f, 0.2f, 300.0f, 25000.0f, true, false},
-    {"VAR1", 0.1f, 4.5f, 30.0f, 1200.0f, false, true},
-    {"VAR2", 0.2f, 9.0f, 50.0f, 2400.0f, false, true},
-    {"VAR3", 0.4f, 18.0f, 110.0f, 4800.0f, false, true},
-    {"VAR4", 0.8f, 36.0f, 200.0f, 9600.0f, false, true},
+    {"1", false, false},   {"2", false, false},   {"3", false, false},   {"4", false, false},
+    {"5", true, false},    {"6", true, false},    {"VAR1", false, true}, {"VAR2", false, true},
+    {"VAR3", false, true}, {"VAR4", false, true},
 };
 
 inline int clampTimeMode(float rawValue) {
     return juce::jlimit(0, 9, static_cast<int>(std::lround(rawValue)));
+}
+
+inline mesh_dsp::Ballistics timeModeBallistics(int modeIndex, float attackNormalized,
+                                               float releaseNormalized) {
+    const int clamped = clampTimeMode(static_cast<float>(modeIndex));
+    return mesh_dsp::ballisticsFor(static_cast<mesh_dsp::TimeConstant>(clamped + 1),
+                                   juce::jlimit(0.0f, 1.0f, attackNormalized),
+                                   juce::jlimit(0.0f, 1.0f, releaseNormalized));
 }
 
 inline juce::String formatSignedDb(float value) {
@@ -50,8 +50,9 @@ inline juce::String formatPercent(float value) {
 }
 
 inline juce::String formatHpf(float value) {
-    return value < 20.0f ? juce::String("Off")
-                         : juce::String(static_cast<int>(std::lround(value))) + " Hz";
+    return value < mesh_dsp::kSidechainHpfMinHz
+               ? juce::String("Off")
+               : juce::String(static_cast<int>(std::lround(value))) + " Hz";
 }
 
 inline juce::String formatCalibration(float value) {
@@ -67,20 +68,16 @@ inline juce::String formatBalance(float value) {
 }
 
 inline juce::String formatAttackMs(int modeIndex, float normalized) {
-    const auto& mode = kTimeModes[clampTimeMode(static_cast<float>(modeIndex))];
-    const float ms = mode.attackMinMs +
-                     ((mode.attackMaxMs - mode.attackMinMs) * juce::jlimit(0.0f, 1.0f, normalized));
-    return juce::String(ms, 1) + " ms";
+    const auto b = timeModeBallistics(modeIndex, normalized, 0.5f);
+    return juce::String(b.attackMs, 1) + " ms";
 }
 
 inline juce::String formatReleaseMs(int modeIndex, float normalized) {
-    const auto& mode = kTimeModes[clampTimeMode(static_cast<float>(modeIndex))];
-    const float ms = mode.releaseMinMs + ((mode.releaseMaxMs - mode.releaseMinMs) *
-                                          juce::jlimit(0.0f, 1.0f, normalized));
-    if (ms >= 1000.0f) {
-        return juce::String(ms / 1000.0f, 2) + " s";
+    const auto b = timeModeBallistics(modeIndex, 0.5f, normalized);
+    if (b.releaseMs >= 1000.0f) {
+        return juce::String(b.releaseMs / 1000.0f, 2) + " s";
     }
-    return juce::String(static_cast<int>(std::lround(ms))) + " ms";
+    return juce::String(static_cast<int>(std::lround(b.releaseMs))) + " ms";
 }
 
 inline juce::String formatFixedRelease(float ms) {
@@ -91,21 +88,23 @@ inline juce::String formatFixedRelease(float ms) {
 }
 
 inline juce::String formatTimeSummary(int modeIndex, float attack, float release) {
-    const auto& mode = kTimeModes[clampTimeMode(static_cast<float>(modeIndex))];
+    const int clamped = clampTimeMode(static_cast<float>(modeIndex));
+    const auto& mode = kTimeModes[clamped];
+    const auto b = timeModeBallistics(clamped, attack, release);
     if (mode.variable) {
-        return juce::String(mode.id) + dotSeparator() + formatAttackMs(modeIndex, attack) + " / " +
-               formatReleaseMs(modeIndex, release);
+        return juce::String(mode.id) + dotSeparator() + formatAttackMs(clamped, attack) + " / " +
+               formatReleaseMs(clamped, release);
     }
     juce::String releaseText;
-    if (mode.releaseMinMs == mode.releaseMaxMs) {
-        releaseText = formatFixedRelease(mode.releaseMinMs);
-    } else {
-        releaseText = juce::String(mode.releaseMinMs / 1000.0f, 1) + "-" +
-                      juce::String(static_cast<int>(std::lround(mode.releaseMaxMs / 1000.0f))) +
+    if (b.sustainedReleaseMs > b.releaseMs) {
+        releaseText = juce::String(b.releaseMs / 1000.0f, 1) + "-" +
+                      juce::String(static_cast<int>(std::lround(b.sustainedReleaseMs / 1000.0f))) +
                       "s";
+    } else {
+        releaseText = formatFixedRelease(b.releaseMs);
     }
-    return juce::String("TC ") + mode.id + dotSeparator() + juce::String(mode.attackMinMs, 1) +
-           "ms / " + releaseText;
+    return juce::String("TC ") + mode.id + dotSeparator() + juce::String(b.attackMs, 1) + "ms / " +
+           releaseText;
 }
 
 inline juce::String formatLatency(int samples, double sampleRate) {
@@ -133,8 +132,8 @@ inline bool parseParameterText(const juce::String& text, float minimum, float ma
         return false;
     }
     float clamped = juce::jlimit(minimum, maximum, parsed);
-    if (hpfSnap && (clamped > 0.0f) && (clamped < 20.0f)) {
-        clamped = 20.0f;
+    if (hpfSnap && (clamped > 0.0f) && (clamped < mesh_dsp::kSidechainHpfMinHz)) {
+        clamped = mesh_dsp::kSidechainHpfMinHz;
     }
     result = clamped;
     return true;

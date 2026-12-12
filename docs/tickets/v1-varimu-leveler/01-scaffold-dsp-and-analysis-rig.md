@@ -1,5 +1,6 @@
 # 01: Scaffold CMake, standalone mesh_dsp, render CLI, and Python analysis rig
 
+Status: done
 Spec: [v1-varimu-leveler.md](../../specs/v1-varimu-leveler.md#test-seams)
 Blocked by: none
 Size: medium

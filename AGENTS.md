@@ -6,7 +6,7 @@ Use the nearest AGENTS.md for local conventions. Root boundaries apply throughou
 
 ## What this is
 
-Mesh is a low-CPU, DAW-agnostic VST3 variable-mu tube leveler for personal studio use on Windows x64, modeled on the Fairchild 670 and UnFairchild 670M architecture with modern studio tools. What matters most right now is building a mathematically sound, phase-safe C++20 DSP core verified by automated measurements before polishing the JUCE 9 UI.
+Mesh is a low-CPU, DAW-agnostic VST3 variable-mu tube leveler for personal studio use on Windows x64, modeled on the Fairchild 670 and UnFairchild 670M architecture with modern studio tools. The standalone C++20 DSP core (`mesh_dsp`) and JUCE 9 Precision Slate plugin shell/UI are verified by automated C++, Python analysis, and `pluginval` suites.
 
 ## Stack
 
@@ -14,7 +14,7 @@ Mesh is a low-CPU, DAW-agnostic VST3 variable-mu tube leveler for personal studi
 - **Plugin shell and UI:** JUCE 9.0.6 (Starter commercial tier, free under US$20,000 annual revenue/funding), targeting Windows x64 VST3 and Standalone.
 - **Build tools (verified installed):** Visual Studio 2022 Build Tools (MSVC `14.44.35207` x64), CMake `3.31.6-msvc6`, Ninja `1.12.1`, `clang-format` `19.1.5`, Git `2.45.2`.
 - **Analysis and test scripts:** Python `3.11.15` managed via `uv 0.12.3`.
-- **Plugin validation:** `pluginval` v2 (not yet installed; to be pinned during scaffold ticket).
+- **Plugin validation:** `pluginval` v1.0.4 (pinned with SHA-256 in `scripts/run-pluginval.ps1`).
 
 ## Map
 
@@ -65,7 +65,7 @@ Note: `cmake`, `ninja`, `cl`, and `clang-format` live inside Visual Studio 2022 
 | Python tests | `uv run --project tools/analysis --locked --group dev pytest -q tools/analysis/tests` (verified; 8 passed, 2 skipped without a renderer) |
 | Analysis suite | `uv run --project tools/analysis --locked python tools/analysis/analyze.py --outdir build/analysis` (verified; writes `build/analysis/report.md`, `build/analysis/report.json`, 7 PNGs) |
 | Run the render CLI | `build\release\tests\mesh_render.exe --signal sine --out build\sine.wav` (verified) |
-| Format | `& 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\Llvm\x64\bin\clang-format.exe' -i dsp/include/mesh_dsp/*.h dsp/src/*.cpp plugin/src/*.h plugin/src/*.cpp tests/dsp/*.cpp tests/render/*.h tests/render/*.cpp tests/plugin/*.cpp` (verified) |
+| Format | `& 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\Llvm\x64\bin\clang-format.exe' -i dsp/include/mesh_dsp/*.h dsp/src/*.cpp plugin/src/*.h plugin/src/*.cpp plugin/src/ui/*.h plugin/src/ui/*.cpp tests/dsp/*.cpp tests/render/*.h tests/render/*.cpp tests/plugin/*.cpp` (verified) |
 | Lint / type check | Handled by the build: MSVC `/W4 /WX /permissive- /fp:precise` C++20 |
 
 ## Conventions

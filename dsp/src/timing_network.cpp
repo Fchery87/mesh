@@ -74,30 +74,30 @@ Ballistics ballisticsFor(TimeConstant timeConstant, float attackNormalized,
 }
 
 void TimingNetwork::prepare(double sampleRate, const Ballistics& ballistics) noexcept {
-    sampleRate_ = static_cast<float>((sampleRate > 0.0) ? sampleRate : 48000.0);
+    sampleRate_ = (sampleRate > 0.0) ? sampleRate : 48000.0;
     retune(ballistics);
     reset();
 }
 
 void TimingNetwork::retune(const Ballistics& ballistics) noexcept {
-    const float attackTau = attackTauMs(ballistics.attackMs) * 1.0e-3f;
-    baseReleaseTau_ = std::max(ballistics.releaseMs, 0.1f) * 1.0e-3f;
-    maxReleaseTau_ = std::max(ballistics.sustainedReleaseMs, 0.0f) * 1.0e-3f;
+    const double attackTau = static_cast<double>(attackTauMs(ballistics.attackMs)) * 1.0e-3;
+    baseReleaseTau_ = static_cast<double>(std::max(ballistics.releaseMs, 0.1f)) * 1.0e-3;
+    maxReleaseTau_ = static_cast<double>(std::max(ballistics.sustainedReleaseMs, 0.0f)) * 1.0e-3;
 
     setCoefficients(fast_.attackA, fast_.attackB, attackTau, sampleRate_);
     setCoefficients(fast_.releaseA, fast_.releaseB, baseReleaseTau_, sampleRate_);
 
-    programDependent_ = (maxReleaseTau_ > (baseReleaseTau_ * 1.05f));
+    programDependent_ = (maxReleaseTau_ > (baseReleaseTau_ * 1.05));
     if (programDependent_) {
         // Program history: charges over a fixed 2 s time constant and discharges
         // over 25x the row's ceiling.
-        const double historyAttackTau = kProgramHistoryTauMs * 1.0e-3;
-        const double historyReleaseTau = 25.0 * static_cast<double>(maxReleaseTau_);
+        const double historyAttackTau = static_cast<double>(kProgramHistoryTauMs) * 1.0e-3;
+        const double historyReleaseTau = 25.0 * maxReleaseTau_;
         historyAttackAlpha_ = 1.0 - std::exp(-1.0 / (historyAttackTau * sampleRate_));
         historyReleaseAlpha_ = 1.0 - std::exp(-1.0 / (historyReleaseTau * sampleRate_));
-        programExtra_ = (maxReleaseTau_ / baseReleaseTau_) - 1.0f;
+        programExtra_ = (maxReleaseTau_ / baseReleaseTau_) - 1.0;
     } else {
-        programExtra_ = 0.0f;
+        programExtra_ = 0.0;
         historyAttackAlpha_ = 0.0;
         historyReleaseAlpha_ = 0.0;
     }

@@ -55,6 +55,14 @@ public:
 
     [[nodiscard]] const KorenCurve& curve() const noexcept { return curve_; }
 
+    // Pure steady-state gain reduction and output level (dB) matching the
+    // closed-loop detector law, shared by Auto Gain and UI transfer curve plots.
+    [[nodiscard]] static float staticGainReductionDb(float inputLevelDb, float threshold,
+                                                     float bias, float calibrationDbfs,
+                                                     SidechainTap tap) noexcept;
+    [[nodiscard]] static float staticOutputDb(float inputLevelDb, float threshold, float bias,
+                                              float calibrationDbfs, SidechainTap tap) noexcept;
+
 private:
     void rebuild() noexcept;
     void updateDerived() noexcept;
@@ -62,7 +70,7 @@ private:
     [[nodiscard]] float controlForReduction(float reductionDb, int channel) const noexcept;
     [[nodiscard]] float shapeSample(float sample, float color, float gridBase, float positiveGrid,
                                     float slopeBase, float slopePositive, float linearGain,
-                                    float quiescent) const noexcept;
+                                    float quiescent, float sampleMakeup) const noexcept;
     [[nodiscard]] float sampleRate() const noexcept;
 
     static constexpr float kBiasVoltsPerStep = 1.0f;
@@ -76,14 +84,17 @@ private:
     static constexpr double kTapCrossfadeSeconds = 0.010;
 
     KorenCurve curve_{};
+    KorenCurve idealCurve_{};
+    bool idealCurveBuilt_ = false;
     TimingNetwork timing_[2]{};
     SidechainEq sidechainEq_{};
     EngineParams params_{};
     float biasGridVolts_[2] = {-kNominalBias * kBiasVoltsPerStep, -kNominalBias* kBiasVoltsPerStep};
+    float cachedMakeup_[2] = {1.0f, 1.0f};
     float controlTable_[2][kControlTableSize]{};
-    float makeup_ = 1.0f;
+    float builtTableBias_[2] = {1.0e9f, 1.0e9f};
+    int builtTableSeed_ = -1;
     float driveScale_ = 1.0f;
-    float thresholdDb_[2] = {6.0f, 6.0f};
     float detectorCoefficient_ = 0.0f;
     float detectorState_[2] = {0.0f, 0.0f};
     float sampleRate_ = 48000.0f;
@@ -97,6 +108,8 @@ private:
     SmoothedValue colorSmooth_{};
     SmoothedValue balanceSmooth_{};
     SmoothedValue linkSmooth_{};
+    float hpfTarget_ = 0.0f;
+    float tiltTarget_ = 0.0f;
     float hpfSmoothed_ = 0.0f;
     float tiltSmoothed_ = 0.0f;
     bool smoothersPrimed_ = false;

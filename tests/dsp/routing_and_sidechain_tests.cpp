@@ -320,7 +320,9 @@ TEST_CASE("Sidechain Listen monitors the conditioned key with zero GR") {
     std::vector<float> right(static_cast<std::size_t>(frames), 0.0f);
     const std::vector<float> key = tone(frames, 0.25, 1000.0);
     render(engine, left, right, &key, &key, 256);
-    INFO("GR " << cell.gainReductionDb(0) << " listen rms " << rms(left, 1024));
-    REQUIRE(cell.gainReductionDb(0) > 1.0f);
+    INFO("GR " << cell.gainReductionDb(0) << " engine GR " << engine.meters().gainReductionDb[0]
+               << " listen rms " << rms(left, 1024));
+    REQUIRE(cell.gainReductionDb(0) < 0.01f);
+    REQUIRE(engine.meters().gainReductionDb[0] < 0.01f);
     REQUIRE(rms(left, 1024) > 0.05);
 }

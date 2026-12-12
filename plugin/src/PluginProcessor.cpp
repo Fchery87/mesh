@@ -1,38 +1,25 @@
 #include "PluginProcessor.h"
 
-#include "PluginEditor.h"
-
 #include <algorithm>
-#include <atomic>
 #include <cmath>
+#include <cstdint>
+#include <cstdlib>
 #include <cstring>
 
-namespace {
-
-float blockRmsDb(const float* samples, int numSamples) noexcept {
-    if ((samples == nullptr) || (numSamples <= 0)) {
-        return -120.0f;
-    }
-    double energy = 0.0;
-    for (int i = 0; i < numSamples; ++i) {
-        const double value = static_cast<double>(samples[i]);
-        energy += value * value;
-    }
-    const double rms = std::sqrt(energy / static_cast<double>(numSamples));
-    return static_cast<float>(20.0 * std::log10(std::max(rms, 1.0e-6)));
-}
-
-} // namespace
+#include "PluginEditor.h"
 
 namespace {
 
+// Minimal local mirror of the PreSonus VST3 gain-reduction extension
+// (Steinberg FUnknown + PreSonus::IGainReductionInfo). Avoids pulling private
+// VST3 SDK headers into our public surface while keeping the binary vtable and
+// COM IID identical to what VST3 hosts query.
 namespace mesh_vst3 {
 
-using tresult = std::int32_t;
+using int32 = std::int32_t;
 using uint32 = std::uint32_t;
+using tresult = int32;
 
-// PreSonus IGainReductionInfo (public domain extension). The vtable order must
-// match Steinberg::FUnknown exactly; do not add a virtual destructor.
 struct FUnknown {
     virtual tresult queryInterface(const char iid[16], void** obj) = 0;
     virtual uint32 addRef() = 0;
@@ -43,7 +30,19 @@ struct IGainReductionInfo : FUnknown {
     virtual double getGainReductionValueInDb() = 0;
 };
 
-constexpr std::uint32_t kGainReductionIid[4] = {0x8e3c292c, 0x95924f9d, 0xb2590b1e, 0x100e4198};
+// Exact VST3 INLINE_UID(0x8e3c292c, 0x95924f9d, 0xb2590b1e, 0x100e4198) byte
+// layout: on Windows (COM_COMPATIBLE == 1) word 0 is LE uint32, word 1 is two
+// LE uint16s, and words 2..3 are big-endian bytes; on non-Windows all 4 words
+// are big-endian.
+#if defined(_WIN32)
+constexpr unsigned char kGainReductionIid[16] = {
+    0x2c, 0x29, 0x3c, 0x8e, 0x92, 0x95, 0x9d, 0x4f, 0xb2, 0x59, 0x0b, 0x1e, 0x10, 0x0e, 0x41, 0x98,
+};
+#else
+constexpr unsigned char kGainReductionIid[16] = {
+    0x8e, 0x3c, 0x29, 0x2c, 0x95, 0x92, 0x4f, 0x9d, 0xb2, 0x59, 0x0b, 0x1e, 0x10, 0x0e, 0x41, 0x98,
+};
+#endif
 
 class GainReductionInfo final : public IGainReductionInfo {
 public:
@@ -51,10 +50,10 @@ public:
         : gainReductionDb_(gainReductionDb) {}
 
     tresult queryInterface(const char iid[16], void** obj) override {
-        std::uint32_t words[4];
-        std::memcpy(words, iid, sizeof(words));
-        if ((words[0] == kGainReductionIid[0]) && (words[1] == kGainReductionIid[1]) &&
-            (words[2] == kGainReductionIid[2]) && (words[3] == kGainReductionIid[3])) {
+        if ((iid == nullptr) || (obj == nullptr)) {
+            return -1;
+        }
+        if (std::memcmp(iid, kGainReductionIid, sizeof(kGainReductionIid)) == 0) {
             *obj = static_cast<IGainReductionInfo*>(this);
             addRef();
             return 0;
@@ -85,16 +84,19 @@ private:
 
 } // namespace mesh_vst3
 
+constexpr int kMaxStateBytes = 1024 * 1024;
+
 } // namespace
 
 struct MeshAudioProcessor::Vst3Extensions final : juce::VST3ClientExtensions {
     explicit Vst3Extensions(const std::atomic<float>& gainReductionDb) : info(gainReductionDb) {}
 
     int32_t queryIEditController(const Steinberg::TUID iid, void** obj) override {
-        std::uint32_t words[4];
-        std::memcpy(words, iid, sizeof(words));
-        if (std::equal(std::begin(words), std::end(words),
-                       std::begin(mesh_vst3::kGainReductionIid))) {
+        if ((iid == nullptr) || (obj == nullptr)) {
+            return -1;
+        }
+        if (std::memcmp(iid, mesh_vst3::kGainReductionIid, sizeof(mesh_vst3::kGainReductionIid)) ==
+            0) {
             *obj = static_cast<mesh_vst3::IGainReductionInfo*>(&info);
             info.addRef();
             return 0;
@@ -115,35 +117,54 @@ MeshAudioProcessor::MeshAudioProcessor()
                          .withInput("Input", juce::AudioChannelSet::stereo(), true)
                          .withOutput("Output", juce::AudioChannelSet::stereo(), true)
                          .withInput("Sidechain", juce::AudioChannelSet::stereo(), false)),
-      apvts_(*this, &undoManager_, "MeshState", createMeshParameterLayout()) {
+      apvts_(*this, &undoManager_, mesh_ids::kStateType, createMeshParameterLayout()),
+      vst3Extensions_(std::make_unique<Vst3Extensions>(gainReductionDb_)) {
+    for (auto& entry : cachedLatencies_) {
+        entry.store(0);
+    }
     apvts_.state.addListener(this);
-    // Listen to parameters directly so automation is picked up at the next
-    // block boundary instead of waiting for APVTS's 10 Hz state-tree flush.
     for (auto* parameter : getParameters()) {
-        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(parameter)) {
-            watchedParameterIds_.add(ranged->paramID);
-            apvts_.addParameterListener(ranged->paramID, this);
+        if (auto* withId = dynamic_cast<juce::AudioProcessorParameterWithID*>(parameter)) {
+            apvts_.addParameterListener(withId->paramID, this);
+            watchedParameterIds_.add(withId->paramID);
         }
     }
-    vst3Extensions_ = std::make_unique<Vst3Extensions>(gainReductionDb_);
-    for (int channel = 0; channel < 2; ++channel) {
-        inputRmsDb_[channel].store(-120.0f);
-        outputRmsDb_[channel].store(-120.0f);
-        channelGrDb_[channel].store(0.0f);
-    }
     initialiseSlots();
+    if (juce::MessageManager::getInstanceWithoutCreating() != nullptr) {
+        startTimerHz(30);
+    }
 }
 
 MeshAudioProcessor::~MeshAudioProcessor() {
+    stopTimer();
+    apvts_.state.removeListener(this);
     for (const auto& id : watchedParameterIds_) {
         apvts_.removeParameterListener(id, this);
     }
-    apvts_.state.removeListener(this);
-    cancelPendingUpdate();
+}
+
+int MeshAudioProcessor::latencyConfigIndex(mesh_dsp::OversamplingFactor factor,
+                                           mesh_dsp::PhaseMode phase) noexcept {
+    int factorIndex = 0;
+    switch (factor) {
+    case mesh_dsp::OversamplingFactor::Off:
+        factorIndex = 0;
+        break;
+    case mesh_dsp::OversamplingFactor::X2:
+        factorIndex = 1;
+        break;
+    case mesh_dsp::OversamplingFactor::X4:
+        factorIndex = 2;
+        break;
+    case mesh_dsp::OversamplingFactor::X8:
+        factorIndex = 3;
+        break;
+    }
+    return (factorIndex * 2) + ((phase == mesh_dsp::PhaseMode::LinearPhase) ? 1 : 0);
 }
 
 float MeshAudioProcessor::rawValue(const char* id) const {
-    if (const auto* value = apvts_.getRawParameterValue(id)) {
+    if (auto* value = apvts_.getRawParameterValue(id)) {
         return value->load();
     }
     return 0.0f;
@@ -158,28 +179,25 @@ bool MeshAudioProcessor::rawBool(const char* id) const {
 }
 
 mesh_dsp::EngineParams MeshAudioProcessor::buildEngineParams() const {
-    mesh_dsp::EngineParams params;
+    mesh_dsp::EngineParams params{};
     for (int channel = 0; channel < 2; ++channel) {
-        auto& target = params.channel[channel];
-        target.inputDb = rawValue(mesh_ids::chInput[channel]);
-        target.threshold = rawValue(mesh_ids::chThreshold[channel]);
-        target.bias = rawValue(mesh_ids::chBias[channel]);
-        target.attack = rawValue(mesh_ids::chAttack[channel]);
-        target.release = rawValue(mesh_ids::chRelease[channel]);
-        target.outputDb = rawValue(mesh_ids::chOutput[channel]);
-        target.timeConstant =
-            static_cast<mesh_dsp::TimeConstant>(rawChoice(mesh_ids::chTime[channel]) + 1);
+        params.channel[channel].inputDb = rawValue(mesh_ids::chInput[channel]);
+        params.channel[channel].threshold = rawValue(mesh_ids::chThreshold[channel]);
+        params.channel[channel].bias = rawValue(mesh_ids::chBias[channel]);
+        params.channel[channel].attack = rawValue(mesh_ids::chAttack[channel]);
+        params.channel[channel].release = rawValue(mesh_ids::chRelease[channel]);
+        params.channel[channel].outputDb = rawValue(mesh_ids::chOutput[channel]);
+        const int timeChoice = std::clamp(rawChoice(mesh_ids::chTime[channel]), 0, 9);
+        params.channel[channel].timeConstant = static_cast<mesh_dsp::TimeConstant>(timeChoice + 1);
     }
 
-    params.global.detectorLink = rawValue(mesh_ids::detectorLink) / 100.0f;
-    params.global.thdColor = rawValue(mesh_ids::thdColor) / 100.0f;
-    params.global.sidechainHpfHz = rawValue(mesh_ids::sidechainHpf);
-    if (params.global.sidechainHpfHz < 20.0f) {
-        params.global.sidechainHpfHz = 0.0f;
-    }
+    params.global.detectorLink = rawValue(mesh_ids::detectorLink) * 0.01f;
+    params.global.thdColor = rawValue(mesh_ids::thdColor) * 0.01f;
+    const float hpf = rawValue(mesh_ids::sidechainHpf);
+    params.global.sidechainHpfHz = (hpf >= mesh_dsp::kSidechainHpfMinHz) ? hpf : 0.0f;
     params.global.sidechainTiltDb = rawValue(mesh_ids::sidechainTilt);
-    params.global.mix = rawValue(mesh_ids::mix) / 100.0f;
-    params.global.balance = rawValue(mesh_ids::balance) / 100.0f;
+    params.global.mix = rawValue(mesh_ids::mix) * 0.01f;
+    params.global.balance = rawValue(mesh_ids::balance) * 0.01f;
     params.global.topology = (rawChoice(mesh_ids::topology) == 0)
                                  ? mesh_dsp::StereoTopology::LeftRight
                                  : mesh_dsp::StereoTopology::MidSide;
@@ -192,11 +210,9 @@ mesh_dsp::EngineParams MeshAudioProcessor::buildEngineParams() const {
     params.global.delta = rawBool(mesh_ids::delta);
     params.global.trueBypass = rawBool(mesh_ids::bypass);
     params.global.toneChain = true;
-    params.global.controlGang = rawBool(mesh_ids::controlGang);
     params.global.calibrationDbfs = rawValue(mesh_ids::calibration);
 
     params.config.unitSeed = rawChoice(mesh_ids::unitSeed);
-    params.config.calibrationLocked = rawBool(mesh_ids::calibrationLock);
     const int liveChoice = std::clamp(rawChoice(mesh_ids::liveOversampling), 0, 3);
     const int renderChoice = std::clamp(rawChoice(mesh_ids::renderOversampling), 0, 3);
     const auto liveFactor = static_cast<mesh_dsp::OversamplingFactor>(1 << liveChoice);
@@ -204,7 +220,6 @@ mesh_dsp::EngineParams MeshAudioProcessor::buildEngineParams() const {
                                   ? liveFactor
                                   : static_cast<mesh_dsp::OversamplingFactor>(1 << renderChoice);
     params.config.liveOversampling = liveFactor;
-    params.config.renderOversampling = renderFactor;
     params.config.phaseMode = (rawChoice(mesh_ids::phaseMode) == 0)
                                   ? mesh_dsp::PhaseMode::MinimumPhase
                                   : mesh_dsp::PhaseMode::LinearPhase;
@@ -215,37 +230,56 @@ mesh_dsp::EngineParams MeshAudioProcessor::buildEngineParams() const {
 }
 
 void MeshAudioProcessor::applyEngineParams() {
-    if (!prepared_) {
+    if (!prepared_.load()) {
         return;
     }
     activeParams_ = buildEngineParams();
+    engine_.setParams(activeParams_);
     activeOversampling_.store(activeParams_.config.liveOversampling);
     activePhase_.store(activeParams_.config.phaseMode);
-    engine_.setParams(activeParams_);
 }
 
 void MeshAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
+    prepared_.store(false);
     sampleRate_ = (sampleRate > 0.0) ? sampleRate : 48000.0;
-    blockSize_ = juce::jmax(1, samplesPerBlock);
+    blockSize_ = std::max(samplesPerBlock, 1);
+    nonRealtime_.store(isNonRealtime());
     engine_.prepare(sampleRate_, blockSize_);
+    for (int f = 0; f < 4; ++f) {
+        const auto factor = static_cast<mesh_dsp::OversamplingFactor>(1 << f);
+        cachedLatencies_[static_cast<std::size_t>(f * 2)].store(
+            engine_.latencyForConfig(factor, mesh_dsp::PhaseMode::MinimumPhase));
+        cachedLatencies_[static_cast<std::size_t>(f * 2 + 1)].store(
+            engine_.latencyForConfig(factor, mesh_dsp::PhaseMode::LinearPhase));
+    }
+    const bool mono = (getMainBusNumOutputChannels() == 1);
+    engine_.setMono(mono);
+    // Apply initial parameters before installing the gain cell so prepareCell()
+    // snaps smoothers (including Sidechain HPF/Tilt) straight to restored state.
+    activeParams_ = buildEngineParams();
+    engine_.setParams(activeParams_);
     engine_.setGainCell(&cell_);
-    if (auto* mainBus = getBus(false, 0)) {
-        engine_.setMono(mainBus->getNumberOfChannels() == 1);
-    }
-    for (int channel = 0; channel < 2; ++channel) {
-        inputRmsDb_[channel].store(-120.0f);
-        outputRmsDb_[channel].store(-120.0f);
-        channelGrDb_[channel].store(0.0f);
-    }
-    prepared_ = true;
-    paramsDirty_.store(true);
-    applyEngineParams();
+    engine_.reset();
+    activeOversampling_.store(activeParams_.config.liveOversampling);
+    activePhase_.store(activeParams_.config.phaseMode);
+    paramsDirty_.store(false);
+    latencyUpdateNeeded_.store(false);
+    meteringActive_ = false;
+    audioLevelMatchGeneration_ = levelMatchGeneration_.load();
+    gainReductionDb_.store(0.0f);
+    inputRmsDb_[0].store(-120.0f);
+    inputRmsDb_[1].store(-120.0f);
+    outputRmsDb_[0].store(-120.0f);
+    outputRmsDb_[1].store(-120.0f);
+    channelGrDb_[0].store(0.0f);
+    channelGrDb_[1].store(0.0f);
+    prepared_.store(true);
     setLatencySamples(engine_.latencySamples());
 }
 
 bool MeshAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
-    const auto mainIn = layouts.getMainInputChannelSet();
-    const auto mainOut = layouts.getMainOutputChannelSet();
+    const auto& mainIn = layouts.getMainInputChannelSet();
+    const auto& mainOut = layouts.getMainOutputChannelSet();
     if (mainIn != mainOut) {
         return false;
     }
@@ -253,7 +287,7 @@ bool MeshAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) cons
         return false;
     }
     if (layouts.inputBuses.size() > 1) {
-        const auto sidechain = layouts.inputBuses[1];
+        const auto& sidechain = layouts.inputBuses[1];
         if (!sidechain.isDisabled() && (sidechain != juce::AudioChannelSet::mono()) &&
             (sidechain != juce::AudioChannelSet::stereo())) {
             return false;
@@ -264,11 +298,13 @@ bool MeshAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) cons
 
 void MeshAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) {
     juce::ScopedNoDenormals noDenormals;
-    if (!prepared_) {
+    if (!prepared_.load()) {
         return;
     }
 
-    if (levelMatchArmPending_.exchange(false) && levelMatchArmed_.load()) {
+    const std::uint32_t requestedGen = levelMatchGeneration_.load();
+    if ((requestedGen != audioLevelMatchGeneration_) && levelMatchArmed_.load()) {
+        audioLevelMatchGeneration_ = requestedGen;
         engine_.setMetering(true);
         engine_.resetLevelMatch();
         meteringActive_ = true;
@@ -290,18 +326,20 @@ void MeshAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
     }
     float* channels[2] = {main.getWritePointer(0),
                           (numChannels > 1) ? main.getWritePointer(1) : nullptr};
-    const float inputRms0 = blockRmsDb(channels[0], numSamples);
-    const float inputRms1 = (numChannels > 1) ? blockRmsDb(channels[1], numSamples) : inputRms0;
 
     const float* sidechain[2] = {nullptr, nullptr};
     int sidechainChannels = 0;
     if (auto* sidechainBus = getBus(true, 1); (sidechainBus != nullptr) &&
                                               sidechainBus->isEnabled() &&
                                               (sidechainBus->getNumberOfChannels() > 0)) {
-        auto side = getBusBuffer(buffer, true, 1);
-        sidechainChannels = side.getNumChannels();
-        sidechain[0] = side.getReadPointer(0);
-        sidechain[1] = (sidechainChannels > 1) ? side.getReadPointer(1) : sidechain[0];
+        const int busOffset = getChannelIndexInProcessBlockBuffer(true, 1, 0);
+        if ((busOffset >= 0) &&
+            (busOffset + sidechainBus->getNumberOfChannels() <= buffer.getNumChannels())) {
+            auto side = getBusBuffer(buffer, true, 1);
+            sidechainChannels = side.getNumChannels();
+            sidechain[0] = side.getReadPointer(0);
+            sidechain[1] = (sidechainChannels > 1) ? side.getReadPointer(1) : sidechain[0];
+        }
     }
 
     if (sidechain[0] != nullptr) {
@@ -310,24 +348,33 @@ void MeshAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mi
     } else {
         engine_.process(channels, numChannels, numSamples);
     }
-    gainReductionDb_.store(std::max(cell_.gainReductionDb(0), cell_.gainReductionDb(1)));
 
-    inputRmsDb_[0].store(inputRms0);
-    inputRmsDb_[1].store(inputRms1);
-    outputRmsDb_[0].store(blockRmsDb(channels[0], numSamples));
-    outputRmsDb_[1].store((numChannels > 1) ? blockRmsDb(channels[1], numSamples)
-                                            : outputRmsDb_[0].load());
-    channelGrDb_[0].store(cell_.gainReductionDb(0));
-    channelGrDb_[1].store((numChannels > 1) ? cell_.gainReductionDb(1) : channelGrDb_[0].load());
+    const auto& meters = engine_.meters();
+    const float gr0 = meters.gainReductionDb[0];
+    const float gr1 = (numChannels > 1) ? meters.gainReductionDb[1] : gr0;
+    gainReductionDb_.store(std::max(gr0, gr1));
+    inputRmsDb_[0].store(meters.inputRmsDb[0]);
+    inputRmsDb_[1].store((numChannels > 1) ? meters.inputRmsDb[1] : meters.inputRmsDb[0]);
+    outputRmsDb_[0].store(meters.outputRmsDb[0]);
+    outputRmsDb_[1].store((numChannels > 1) ? meters.outputRmsDb[1] : meters.outputRmsDb[0]);
+    channelGrDb_[0].store(gr0);
+    channelGrDb_[1].store(gr1);
 
     if (meteringActive_) {
-        inputLufsDb_.store(engine_.inputLufs());
-        outputLufsDb_.store(engine_.outputLufs());
-        if (levelMatchArmed_.load() && engine_.levelMatchReady()) {
-            levelMatchTrimDb_.store(engine_.levelMatchTrimDb());
-            levelMatchArmed_.store(false);
-            levelMatchReady_.store(true);
-            triggerAsyncUpdate();
+        const float inLufs = engine_.inputLufs();
+        const float outLufs = engine_.outputLufs();
+        inputLufsDb_.store(inLufs);
+        outputLufsDb_.store(outLufs);
+        if (levelMatchArmed_.load() &&
+            (audioLevelMatchGeneration_ == levelMatchGeneration_.load()) &&
+            engine_.levelMatchReady()) {
+            const bool validSignal = (inLufs >= -70.0f) && (outLufs >= -70.0f);
+            levelMatchValid_.store(validSignal, std::memory_order_relaxed);
+            levelMatchTrimDb_.store(validSignal ? engine_.levelMatchTrimDb() : 0.0f,
+                                    std::memory_order_relaxed);
+            levelMatchReadyGen_.store(audioLevelMatchGeneration_, std::memory_order_release);
+            meteringActive_ = false;
+            engine_.setMetering(false);
         }
     }
 }
@@ -346,6 +393,8 @@ juce::AudioProcessorEditor* MeshAudioProcessor::createEditor() {
 
 void MeshAudioProcessor::beginParameterGesture(const juce::String& parameterID) {
     undoManager_.beginNewTransaction();
+    activeGesturePrimary_ = parameterID;
+    activeGestureCompanion_.clear();
     if (auto* parameter = apvts_.getParameter(parameterID)) {
         parameter->beginChangeGesture();
     }
@@ -354,6 +403,7 @@ void MeshAudioProcessor::beginParameterGesture(const juce::String& parameterID) 
         if (companion.isNotEmpty()) {
             if (auto* parameter = apvts_.getParameter(companion)) {
                 parameter->beginChangeGesture();
+                activeGestureCompanion_ = companion;
             }
         }
     }
@@ -363,13 +413,14 @@ void MeshAudioProcessor::endParameterGesture(const juce::String& parameterID) {
     if (auto* parameter = apvts_.getParameter(parameterID)) {
         parameter->endChangeGesture();
     }
-    if (rawBool(mesh_ids::controlGang)) {
-        const auto companion = companionParameterId(parameterID);
-        if (companion.isNotEmpty()) {
-            if (auto* parameter = apvts_.getParameter(companion)) {
-                parameter->endChangeGesture();
-            }
+    if ((parameterID == activeGesturePrimary_) && activeGestureCompanion_.isNotEmpty()) {
+        if (auto* parameter = apvts_.getParameter(activeGestureCompanion_)) {
+            parameter->endChangeGesture();
         }
+    }
+    if (parameterID == activeGesturePrimary_) {
+        activeGesturePrimary_.clear();
+        activeGestureCompanion_.clear();
     }
 }
 
@@ -386,52 +437,70 @@ void MeshAudioProcessor::setNonRealtime(bool isNonRealtime) noexcept {
     AudioProcessor::setNonRealtime(isNonRealtime);
     nonRealtime_.store(isNonRealtime);
     paramsDirty_.store(true);
-    triggerAsyncUpdate();
+    latencyUpdateNeeded_.store(true);
 }
 
-void MeshAudioProcessor::handleAsyncUpdate() {
-    if (levelMatchReady_.exchange(false)) {
-        const float trim = levelMatchTrimDb_.load();
-        if (!levelMatchApplied_.exchange(true)) {
-            applyLevelMatchTrim(trim);
+void MeshAudioProcessor::timerCallback() {
+    pollMessageThreadUpdates();
+}
+
+void MeshAudioProcessor::pollMessageThreadUpdates() {
+    if (levelMatchArmed_.load()) {
+        const std::uint32_t currentGen = levelMatchGeneration_.load();
+        if (levelMatchReadyGen_.load(std::memory_order_acquire) == currentGen) {
+            const bool valid = levelMatchValid_.load(std::memory_order_relaxed);
+            const float trim = levelMatchTrimDb_.load(std::memory_order_relaxed);
+            levelMatchArmed_.store(false);
+            levelMatchDisarmPending_.store(true);
+            if (valid) {
+                applyLevelMatchTrim(trim);
+            }
         }
-        levelMatchDisarmPending_.store(true);
     }
-    updateLatency();
+    if (latencyUpdateNeeded_.exchange(false)) {
+        updateLatency();
+    }
 }
 
 void MeshAudioProcessor::triggerLevelMatch() {
-    levelMatchReady_.store(false);
-    levelMatchApplied_.store(false);
-    levelMatchTrimDb_.store(0.0f);
+    levelMatchValid_.store(false, std::memory_order_relaxed);
+    levelMatchTrimDb_.store(0.0f, std::memory_order_relaxed);
     levelMatchDisarmPending_.store(false);
-    levelMatchBaseOutputDb_[0] = rawValue(mesh_ids::chOutput[0]);
-    levelMatchBaseOutputDb_[1] = rawValue(mesh_ids::chOutput[1]);
+    levelMatchGeneration_.fetch_add(1u);
     levelMatchArmed_.store(true);
-    levelMatchArmPending_.store(true);
 }
 
 void MeshAudioProcessor::cancelLevelMatch() {
     levelMatchArmed_.store(false);
-    levelMatchArmPending_.store(false);
-    levelMatchReady_.store(false);
+    levelMatchGeneration_.fetch_add(1u);
+    levelMatchValid_.store(false, std::memory_order_relaxed);
     levelMatchDisarmPending_.store(true);
 }
 
 void MeshAudioProcessor::applyLevelMatchTrim(float trimDb) {
-    levelMatchApplyCount_.fetch_add(1);
-    if (!std::isfinite(trimDb) || (std::abs(trimDb) <= 0.01f)) {
+    if (!std::isfinite(trimDb)) {
         return;
     }
+    levelMatchApplyCount_.fetch_add(1);
+    if (std::abs(trimDb) <= 0.01f) {
+        return;
+    }
+    undoManager_.beginNewTransaction();
     for (int channel = 0; channel < 2; ++channel) {
-        const float output = levelMatchBaseOutputDb_[channel] + trimDb;
-        setParameterValue(mesh_ids::chOutput[channel], output);
+        if (auto* parameter = apvts_.getParameter(mesh_ids::chOutput[channel])) {
+            const float current = rawValue(mesh_ids::chOutput[channel]);
+            const float target =
+                std::clamp(current + trimDb, mesh_dsp::kOutputMinDb, mesh_dsp::kOutputMaxDb);
+            parameter->beginChangeGesture();
+            parameter->setValueNotifyingHost(parameter->convertTo0to1(target));
+            parameter->endChangeGesture();
+        }
     }
     paramsDirty_.store(true);
 }
 
 void MeshAudioProcessor::updateLatency() {
-    if (!prepared_) {
+    if (!prepared_.load()) {
         return;
     }
     const int latency = expectedLatencySamples();
@@ -442,33 +511,72 @@ void MeshAudioProcessor::updateLatency() {
 
 int MeshAudioProcessor::expectedLatencySamples() const noexcept {
     const auto params = buildEngineParams();
-    return engine_.latencyForConfig(params.config.liveOversampling, params.config.phaseMode);
+    const int idx = latencyConfigIndex(params.config.liveOversampling, params.config.phaseMode);
+    return cachedLatencies_[static_cast<std::size_t>(idx)].load();
 }
 
 void MeshAudioProcessor::parameterChanged(const juce::String& parameterID, float) {
     paramsDirty_.store(true);
     if ((parameterID == mesh_ids::liveOversampling) ||
         (parameterID == mesh_ids::renderOversampling) || (parameterID == mesh_ids::phaseMode)) {
-        triggerAsyncUpdate();
+        latencyUpdateNeeded_.store(true);
     }
 }
 
 void MeshAudioProcessor::valueTreePropertyChanged(juce::ValueTree&, const juce::Identifier&) {
-    // replaceState()/setStateInformation() reconfigure parameters through the
-    // tree; the listeners above handle ordinary edits.
     paramsDirty_.store(true);
 }
 
 void MeshAudioProcessor::valueTreeRedirected(juce::ValueTree&) {
     paramsDirty_.store(true);
-    triggerAsyncUpdate();
+    latencyUpdateNeeded_.store(true);
+}
+
+juce::ValueTree MeshAudioProcessor::cleanParameterState(const juce::ValueTree& source) const {
+    auto copy = source.createCopy();
+    copy.removeProperty("stateVersion", nullptr);
+    copy.removeProperty("slotA", nullptr);
+    copy.removeProperty("slotB", nullptr);
+    copy.removeProperty("activeSlotB", nullptr);
+    return copy;
+}
+
+void MeshAudioProcessor::sanitizeStateTree(juce::ValueTree& tree) const {
+    for (int i = 0; i < tree.getNumChildren(); ++i) {
+        auto child = tree.getChild(i);
+        const auto id = child.getProperty("id").toString();
+        auto* param = dynamic_cast<juce::RangedAudioParameter*>(apvts_.getParameter(id));
+        if (param == nullptr) {
+            continue;
+        }
+        const float defVal = param->convertFrom0to1(param->getDefaultValue());
+        if (!child.hasProperty("value")) {
+            child.setProperty("value", defVal, nullptr);
+            continue;
+        }
+        const auto text = child.getProperty("value").toString().trim();
+        const std::string utf8 = text.toStdString();
+        char* endPtr = nullptr;
+        const double parsed = std::strtod(utf8.c_str(), &endPtr);
+        const bool consumedAll =
+            !utf8.empty() && (endPtr == (utf8.c_str() + utf8.size())) && std::isfinite(parsed);
+        if (!consumedAll) {
+            child.setProperty("value", defVal, nullptr);
+        } else {
+            const auto range = param->getNormalisableRange();
+            const float clamped = std::clamp(static_cast<float>(parsed), range.start, range.end);
+            child.setProperty("value", clamped, nullptr);
+        }
+    }
 }
 
 juce::ValueTree MeshAudioProcessor::currentStateTree() {
-    auto state = apvts_.copyState();
-    state.setProperty("stateVersion", 1, nullptr);
-    state.setProperty("slotA", slotA_.toXmlString(), nullptr);
-    state.setProperty("slotB", slotB_.toXmlString(), nullptr);
+    auto state = cleanParameterState(apvts_.copyState());
+    auto cleanA = cleanParameterState(slotA_);
+    auto cleanB = cleanParameterState(slotB_);
+    state.setProperty("stateVersion", mesh_ids::kStateVersion, nullptr);
+    state.setProperty("slotA", cleanA.toXmlString(), nullptr);
+    state.setProperty("slotB", cleanB.toXmlString(), nullptr);
     state.setProperty("activeSlotB", activeSlotB_, nullptr);
     return state;
 }
@@ -481,27 +589,51 @@ void MeshAudioProcessor::getStateInformation(juce::MemoryBlock& destinationData)
 }
 
 void MeshAudioProcessor::setStateInformation(const void* data, int sizeInBytes) {
+    if ((data == nullptr) || (sizeInBytes <= 0) || (sizeInBytes > kMaxStateBytes)) {
+        resetToDefaults();
+        return;
+    }
     auto xml = getXmlFromBinary(data, sizeInBytes);
     if (xml == nullptr) {
         resetToDefaults();
         return;
     }
     auto state = juce::ValueTree::fromXml(*xml);
+    const juce::String versionStr = state.getProperty("stateVersion").toString().trim();
     if (!state.isValid() || !state.hasType(apvts_.state.getType()) ||
-        (state.getProperty("stateVersion").toString().getIntValue() != 1)) {
+        (versionStr != juce::String(mesh_ids::kStateVersion))) {
         resetToDefaults();
         return;
     }
 
     const juce::String slotA = state.getProperty("slotA").toString();
     const juce::String slotB = state.getProperty("slotB").toString();
-    apvts_.replaceState(state);
-    auto parsedA = slotA.isNotEmpty() ? juce::ValueTree::fromXml(slotA) : juce::ValueTree();
-    auto parsedB = slotB.isNotEmpty() ? juce::ValueTree::fromXml(slotB) : juce::ValueTree();
-    slotA_ = parsedA.isValid() ? parsedA : apvts_.copyState();
-    slotB_ = parsedB.isValid() ? parsedB : slotA_.createCopy();
-    activeSlotB_ = state.getProperty("activeSlotB").toString().getIntValue() != 0;
+    const bool savedSlotB = state.getProperty("activeSlotB").toString().trim() == "1" ||
+                            state.getProperty("activeSlotB").toString().equalsIgnoreCase("true");
+
+    auto cleanState = cleanParameterState(state);
+    sanitizeStateTree(cleanState);
+    apvts_.replaceState(cleanState);
+
+    auto parseSlot = [&](const juce::String& xmlText, const juce::ValueTree& fallback) {
+        if (xmlText.isEmpty() || (xmlText.length() > kMaxStateBytes)) {
+            return fallback.createCopy();
+        }
+        auto parsed = juce::ValueTree::fromXml(xmlText);
+        if (!parsed.isValid() || !parsed.hasType(apvts_.state.getType())) {
+            return fallback.createCopy();
+        }
+        auto cleaned = cleanParameterState(parsed);
+        sanitizeStateTree(cleaned);
+        return cleaned;
+    };
+
+    const auto currentClean = cleanParameterState(apvts_.copyState());
+    slotA_ = parseSlot(slotA, currentClean);
+    slotB_ = parseSlot(slotB, slotA_);
+    activeSlotB_ = savedSlotB;
     paramsDirty_.store(true);
+    latencyUpdateNeeded_.store(true);
 }
 
 void MeshAudioProcessor::setParameterValue(const char* id, float value) {
@@ -516,34 +648,36 @@ void MeshAudioProcessor::resetToDefaults() {
             parameter->setValueNotifyingHost(parameter->getDefaultValue());
         }
     }
-    slotA_ = apvts_.copyState();
+    slotA_ = cleanParameterState(apvts_.copyState());
     slotB_ = slotA_.createCopy();
     activeSlotB_ = false;
     paramsDirty_.store(true);
+    latencyUpdateNeeded_.store(true);
 }
 
 void MeshAudioProcessor::initialiseSlots() {
-    slotA_ = apvts_.copyState();
+    slotA_ = cleanParameterState(apvts_.copyState());
     slotB_ = slotA_.createCopy();
     activeSlotB_ = false;
 }
 
 void MeshAudioProcessor::copyAtoB() {
-    slotB_ = apvts_.copyState();
+    slotB_ = cleanParameterState(apvts_.copyState());
 }
 
 void MeshAudioProcessor::toggleAB() {
-    auto current = apvts_.copyState();
+    auto current = cleanParameterState(apvts_.copyState());
     if (!activeSlotB_) {
         slotA_ = current;
-        apvts_.replaceState(slotB_);
+        apvts_.replaceState(cleanParameterState(slotB_));
         activeSlotB_ = true;
     } else {
         slotB_ = current;
-        apvts_.replaceState(slotA_);
+        apvts_.replaceState(cleanParameterState(slotA_));
         activeSlotB_ = false;
     }
     paramsDirty_.store(true);
+    latencyUpdateNeeded_.store(true);
 }
 
 bool MeshAudioProcessor::loadPresetState(const juce::ValueTree& preset) {
@@ -555,7 +689,9 @@ bool MeshAudioProcessor::loadPresetState(const juce::ValueTree& preset) {
     const bool calibrationLocked = rawBool(mesh_ids::calibrationLock);
     const bool seedLocked = rawBool(mesh_ids::seedLock);
 
-    apvts_.replaceState(preset.createCopy());
+    auto cleanPreset = cleanParameterState(preset);
+    sanitizeStateTree(cleanPreset);
+    apvts_.replaceState(cleanPreset);
     setParameterValue(mesh_ids::calibrationLock, calibrationLocked ? 1.0f : 0.0f);
     setParameterValue(mesh_ids::seedLock, seedLocked ? 1.0f : 0.0f);
     if (calibrationLocked) {
@@ -565,18 +701,21 @@ bool MeshAudioProcessor::loadPresetState(const juce::ValueTree& preset) {
         setParameterValue(mesh_ids::unitSeed, seed);
     }
     paramsDirty_.store(true);
+    latencyUpdateNeeded_.store(true);
     return true;
 }
 
 juce::String MeshAudioProcessor::companionParameterId(const juce::String& parameterID) {
-    const char* const* const lists[] = {
-        mesh_ids::chInput,   mesh_ids::chThreshold, mesh_ids::chBias, mesh_ids::chAttack,
-        mesh_ids::chRelease, mesh_ids::chOutput,    mesh_ids::chTime};
-    for (const auto* list : lists) {
-        for (int channel = 0; channel < 2; ++channel) {
-            if (parameterID == list[channel]) {
-                return list[1 - channel];
-            }
+    static constexpr const char* const(*kPairs[])[2] = {
+        &mesh_ids::chInput,   &mesh_ids::chThreshold, &mesh_ids::chBias, &mesh_ids::chAttack,
+        &mesh_ids::chRelease, &mesh_ids::chOutput,    &mesh_ids::chTime,
+    };
+    for (const auto* pair : kPairs) {
+        if (parameterID == (*pair)[0]) {
+            return (*pair)[1];
+        }
+        if (parameterID == (*pair)[1]) {
+            return (*pair)[0];
         }
     }
     return {};

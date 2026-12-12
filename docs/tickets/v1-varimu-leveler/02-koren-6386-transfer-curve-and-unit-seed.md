@@ -1,5 +1,6 @@
 # 02: Implement Koren 6386 push-pull transfer curve, Balance mismatch, and Unit Seed
 
+Status: done
 Spec: [v1-varimu-leveler.md](../../specs/v1-varimu-leveler.md#1-variable-mu-compression-ballistics-and-tube-character)
 Blocked by: 01
 Size: medium

@@ -459,9 +459,6 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
                 error = "--oversampling must be 1, 2, 4, or 8";
                 return false;
             }
-            // An offline render is rendered, not monitored, so set both.
-            options.engineParams.config.renderOversampling =
-                options.engineParams.config.liveOversampling;
             options.engineParametersSpecified = true;
         } else if (arg == "--phase") {
             std::string text;

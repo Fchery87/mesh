@@ -190,14 +190,7 @@ TEST_CASE("End-to-end VAR endpoints match the table") {
     checkRow(mesh_dsp::TimeConstant::Var4, 1.0f, 1.0f);
 }
 
-TEST_CASE("Closed-loop attack above 2x is characterized, not calibrated") {
-    // The spec's Time Constant Target Table is defined at 48 kHz with 2x
-    // oversampling (96 kHz), which the tests above verify exactly. At 4x and 8x
-    // the peak detector samples the 10 kHz probe more densely and the closed
-    // loop attacks slower. The timing network itself is rate-invariant
-    // (timing_tests.cpp). The table stays authoritative at 2x; this test bounds
-    // the higher-rate gap so a regression is caught. Ticket 07/08's offline
-    // render-mode work owns a full 4x/8x re-calibration.
+TEST_CASE("Closed-loop attack stays within +/-10% at 4x (192 kHz) and 8x (384 kHz)") {
     const mesh_dsp::Ballistics target = mesh_dsp::ballisticsFor(mesh_dsp::TimeConstant::Rc1);
     for (const int rate : {192000, 384000}) {
         const Measured measured =
@@ -205,8 +198,7 @@ TEST_CASE("Closed-loop attack above 2x is characterized, not calibrated") {
         INFO(rate << " Hz RC1 attack " << measured.attackMs << " ms (target " << target.attackMs
                   << ")");
         REQUIRE(measured.valid);
-        REQUIRE(measured.attackMs > 0.9 * target.attackMs);
-        REQUIRE(measured.attackMs < 1.6 * target.attackMs);
+        REQUIRE(std::abs(measured.attackMs - target.attackMs) / target.attackMs <= 0.10);
         // Release is rate-invariant and must still hold.
         REQUIRE(std::abs(measured.releaseMs - target.releaseMs) / target.releaseMs <= 0.10);
     }

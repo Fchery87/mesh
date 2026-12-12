@@ -225,14 +225,14 @@ juce::ValueTree create(const juce::String& name) {
         return {};
     }
 
-    juce::ValueTree state("MeshState");
+    juce::ValueTree state(mesh_ids::kStateType);
     for (const auto& [id, value] : buildValues(*preset)) {
         juce::ValueTree child("PARAM");
         child.setProperty("id", juce::String(id), nullptr);
         child.setProperty("value", value, nullptr);
         state.appendChild(child, nullptr);
     }
-    state.setProperty("stateVersion", 1, nullptr);
+    state.setProperty("stateVersion", mesh_ids::kStateVersion, nullptr);
     return state;
 }
 

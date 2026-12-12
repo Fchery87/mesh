@@ -1,5 +1,6 @@
 # 06: Implement Stereo/M-S routing, Detector Link, Sidechain EQ/Tap/Ext/Listen, Auto Gain, Level-Match, and smoothing
 
+Status: done
 Spec: [v1-varimu-leveler.md](../../specs/v1-varimu-leveler.md#2-stereo-modes-mono-support-and-sidechain-control)
 Blocked by: 05
 Size: medium

@@ -1,5 +1,6 @@
 # 09: Build resizable HiDPI vector UI, drawer, VU/GR history metering, and factory presets
 
+Status: in review
 Spec: [v1-varimu-leveler.md](../../specs/v1-varimu-leveler.md#5-studio-ui-metering-presets-and-state-persistence)
 UI Design: [DESIGN.md](../../DESIGN.md) (Precision Slate; prototype: [ui-prototypes.html](../../../plugin/prototype/ui-prototypes.html))
 Blocked by: 08

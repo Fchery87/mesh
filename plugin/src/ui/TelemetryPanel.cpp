@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "MeshValueFormat.h"
+#include "mesh_dsp/var_mu_cell.h"
 
 namespace mesh::ui {
 namespace {
@@ -243,24 +244,14 @@ void TelemetryPanel::paintCurve(juce::Graphics& g, juce::Rectangle<float> area) 
 
     drawDashedLine(g, mapPoint(-36.0f, -36.0f), mapPoint(0.0f, 0.0f), colour(gridLine), 1.0f);
 
-    const float threshDb = -4.0f - (threshold_ * 2.35f) - ((bias_ - 5.0f) * 0.65f);
-    const float knee = std::max(2.0f, 9.0f - (bias_ * 0.45f));
-    const float slope = (0.34f + (bias_ * 0.048f)) * ((tapIndex_ == 1) ? 1.28f : 1.0f);
-
+    const auto tap =
+        (tapIndex_ == 1) ? mesh_dsp::SidechainTap::FeedForward : mesh_dsp::SidechainTap::Feedback;
     juce::Path curve;
     for (int point = 0; point <= 60; ++point) {
         const float inDb = -36.0f + (static_cast<float>(point) / 60.0f) * 36.0f;
-        const float over = inDb - threshDb;
-        float gr = 0.0f;
-        if (threshold_ > 0.01f) {
-            if ((over > -knee * 0.5f) && (over < knee * 0.5f)) {
-                const float x = (over + knee * 0.5f) / knee;
-                gr = x * x * knee * 0.5f * slope;
-            } else if (over >= knee * 0.5f) {
-                gr = over * slope;
-            }
-        }
-        const auto mapped = mapPoint(inDb, juce::jlimit(-36.0f, 0.0f, inDb - gr));
+        const float outDb =
+            mesh_dsp::VarMuCell::staticOutputDb(inDb, threshold_, bias_, calibration_, tap);
+        const auto mapped = mapPoint(inDb, juce::jlimit(-36.0f, 0.0f, outDb));
         if (point == 0) {
             curve.startNewSubPath(mapped);
         } else {

@@ -12,6 +12,12 @@
 
 namespace mesh_dsp {
 
+struct MeterSnapshot {
+    float inputRmsDb[2] = {-120.0f, -120.0f};
+    float outputRmsDb[2] = {-120.0f, -120.0f};
+    float gainReductionDb[2] = {0.0f, 0.0f};
+};
+
 // Top-level DSP shell.
 //
 // Ticket 04 inserts the oversampling engine. The installed IGainCell always
@@ -87,6 +93,7 @@ public:
     // One-shot trim = input LUFS - output LUFS. Valid after ~3 s of metering.
     [[nodiscard]] float levelMatchTrimDb() const noexcept;
     [[nodiscard]] float autoGainDb() const noexcept { return autoGainDb_; }
+    [[nodiscard]] const MeterSnapshot& meters() const noexcept { return meters_; }
 
 private:
     static constexpr int kMaxChannels = 2;
@@ -111,6 +118,7 @@ private:
     EngineParams params_{};
     std::vector<float> monoInScratch_{};
     std::vector<float> monoOutScratch_{};
+    std::vector<float> sidechainInScratch_[kMaxChannels]{};
     std::vector<float> dryOs_[kMaxChannels]{};
     std::vector<float> sidechainOs_[kMaxChannels]{};
     std::vector<float> listenOs_[kMaxChannels]{};
@@ -127,6 +135,9 @@ private:
     SmoothedValue inputGain_[kMaxChannels]{};
     SmoothedValue outputGain_[kMaxChannels]{};
     SmoothedValue mixGain_{};
+    SmoothedValue autoGainSmooth_{};
+    SmoothedValue toneColorSmooth_{};
+    MeterSnapshot meters_{};
     int activeConfig_ = 0;
     int latency_ = 0;
     double sampleRate_ = 48000.0;

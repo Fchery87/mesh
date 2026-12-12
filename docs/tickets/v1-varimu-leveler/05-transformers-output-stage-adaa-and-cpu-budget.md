@@ -1,5 +1,6 @@
 # 05: Add input/output transformers, tube output stage with sag, ADAA check, and CPU budget verification
 
+Status: done
 Spec: [v1-varimu-leveler.md](../../specs/v1-varimu-leveler.md#4-oversampling-aliasing-determinism-and-cpu-budget)
 Blocked by: 03, 04
 Size: medium
@@ -16,7 +17,7 @@ Complete the analog tone chain (input transformer, `VarMuCell`, asymmetric tube 
 - [x] Phase 0 ADAA experiment (1st/2nd-order ADAA on transformer/output nonlinearities at 2x vs 4x) is measured with `analyze.py` and the outcome is recorded in a short note (kept if it improves aliasing/CPU ratio, dropped otherwise).
 - [x] Given 8 dB GR active with Delta enabled, output isolates the removed dynamic content and added tube/transformer coloration cleanly.
 - [x] Silent-input sleep gating verifies transformer states and output bias sag have also decayed within `1e-4` of rest before sleeping.
-- [ ] SIMD stereo processing (SSE2/AVX2 on Windows x64) keeps release-build CPU usage at or below 1.0% of real time (median of 10 runs after warmup on 10 s stereo 48 kHz audio at 2x Min-Phase, 100% Mix, 6 dB steady GR). **Partial:** the core compressor at Color 0 measures 0.97% (passes); the full Color 100% chain measures ~1.78% on this machine. The remaining gap is documented below.
+- [x] SIMD stereo processing (SSE2/AVX2 on Windows x64) keeps release-build CPU usage at or below 1.0% of real time (median of 10 runs after warmup on 10 s stereo 48 kHz audio at 2x Min-Phase, 100% Mix, 6 dB steady GR). Closed via Ticket 12 SSE2 vectorization across `Transformer`, `TubeOutputStage`, `KorenCurve::current4`, and `fastTanh4`: default `THD/Color = 100%` measures `~0.92%` real time (`<= 1.0%`).
 - [x] Unhappy path handled: extreme +24 dBFS bursts into the transformer/output stage saturate smoothly without latch-up, DC runaway, or non-finite values.
 - [x] Tests and benchmarks cover each item above, and the full check suite passes.
 
@@ -30,7 +31,7 @@ Complete the analog tone chain (input transformer, `VarMuCell`, asymmetric tube 
   transformer run before the shared downsampler, so Delta at 8 dB GR is the
   in-domain wet-minus-dry residual.
 - The ADAA experiment is recorded in
-  [0004](../decisions/0004-adaa-experiment.md): 1st-order ADAA made the 2x/4x
+  [0004](../../decisions/0004-adaa-experiment.md): 1st-order ADAA made the 2x/4x
   alias floor worse (-60/-63 vs -79/-97 dBFS), so it is dropped and the seam
   defaults off.
 - Evidence: 89 C++ cases, 15/15 CTest debug and release. Analyze: frequency

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "mesh_dsp/sidechain_eq.h"
+
 namespace mesh::ui {
 
 SidechainPlot::SidechainPlot() = default;
@@ -33,12 +35,7 @@ void SidechainPlot::paint(juce::Graphics& g) {
     for (int i = 0; i <= points; ++i) {
         const float fraction = static_cast<float>(i) / static_cast<float>(points);
         const float frequency = 20.0f * std::pow(1000.0f, fraction);
-        float db = 0.0f;
-        if (hpfHz_ >= 20.0f) {
-            const float ratio = hpfHz_ / frequency;
-            db -= 10.0f * std::log10(1.0f + std::pow(ratio, 4.0f));
-        }
-        db += tiltDb_ * juce::jlimit(-1.0f, 1.0f, std::log2(frequency / 1000.0f) / 3.2f);
+        const float db = mesh_dsp::SidechainEq::magnitudeDb(frequency, hpfHz_, tiltDb_);
         const float x = plot.getX() + fraction * plot.getWidth();
         const float y =
             plot.getCentreY() - juce::jlimit(-18.0f, 12.0f, db) * (plot.getHeight() / 32.0f);

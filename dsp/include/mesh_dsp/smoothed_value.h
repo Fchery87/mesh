@@ -28,6 +28,9 @@ public:
 
     [[nodiscard]] float current() const noexcept { return current_; }
     [[nodiscard]] float target() const noexcept { return target_; }
+    [[nodiscard]] bool isSmoothing(float epsilon = 1.0e-5f) const noexcept {
+        return std::fabs(target_ - current_) > epsilon;
+    }
 
 private:
     float current_ = 0.0f;

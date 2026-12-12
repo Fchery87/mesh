@@ -36,6 +36,8 @@ private:
 
     void layoutContent();
     void updateEditorSize();
+    void setScaleFactor(float scale);
+    void showScaleMenu();
     void selectPreset(int index);
     void refreshTransportButtons();
     void setBypassedAppearance(bool bypassed);
@@ -86,10 +88,12 @@ private:
     juce::TextButton setupButton_{"SETUP"};
 
     bool drawerOpen_ = false;
+    bool monoLayout_ = false;
     int logicalHeight_ = mesh::ui::closedHeight;
     float scale_ = 1.0f;
     int presetIndex_ = 0;
     bool wasMeasuring_ = false;
+    int levelMatchApplyCountBefore_ = 0;
     bool lastBypass_ = false;
     juce::int64 levelMatchStartedMs_ = 0;
     juce::String flashText_;

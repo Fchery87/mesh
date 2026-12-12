@@ -6,16 +6,78 @@
 
 #include "mesh_dsp/ftz.h"
 #include "mesh_dsp/sanitize.h"
+#include "mesh_dsp/var_mu_cell.h"
 
 namespace mesh_dsp {
 namespace {
 constexpr int kMaxChannels = 2;
 constexpr double kPi = 3.14159265358979323846;
 
+[[nodiscard]] float finiteOr(float value, float fallback) noexcept {
+    return std::isfinite(value) ? value : fallback;
+}
+
 float raisedCosine(double progress) noexcept {
     const double clamped = std::clamp(progress, 0.0, 1.0);
     return static_cast<float>(0.5 - (0.5 * std::cos(kPi * clamped)));
 }
+
+float bufferRmsDb(const float* samples, int numSamples) noexcept {
+    if ((samples == nullptr) || (numSamples <= 0)) {
+        return -120.0f;
+    }
+    double sumSquares = 0.0;
+    for (int i = 0; i < numSamples; ++i) {
+        const double v = static_cast<double>(samples[i]);
+        sumSquares += v * v;
+    }
+    const double rms = std::sqrt(sumSquares / static_cast<double>(numSamples));
+    return static_cast<float>(20.0 * std::log10(std::max(rms, 1.0e-6)));
+}
+
+EngineParams sanitizedParams(const EngineParams& raw) noexcept {
+    EngineParams out = raw;
+    for (ChannelParams& ch : out.channel) {
+        ch.inputDb = std::clamp(finiteOr(ch.inputDb, 0.0f), kInputMinDb, kInputMaxDb);
+        ch.outputDb = std::clamp(finiteOr(ch.outputDb, 0.0f), kOutputMinDb, kOutputMaxDb);
+        ch.threshold = std::clamp(finiteOr(ch.threshold, 0.0f), kThresholdMin, kThresholdMax);
+        ch.bias = std::clamp(finiteOr(ch.bias, 5.0f), kBiasMin, kBiasMax);
+        ch.attack = std::clamp(finiteOr(ch.attack, 0.5f), 0.0f, 1.0f);
+        ch.release = std::clamp(finiteOr(ch.release, 0.5f), 0.0f, 1.0f);
+    }
+    out.global.detectorLink = std::clamp(finiteOr(out.global.detectorLink, 1.0f), 0.0f, 1.0f);
+    out.global.thdColor = std::clamp(finiteOr(out.global.thdColor, 1.0f), 0.0f, 2.0f);
+    out.global.sidechainHpfHz =
+        std::clamp(finiteOr(out.global.sidechainHpfHz, 0.0f), 0.0f, kSidechainHpfMaxHz);
+    out.global.sidechainTiltDb = std::clamp(finiteOr(out.global.sidechainTiltDb, 0.0f),
+                                            -kSidechainTiltMaxDb, kSidechainTiltMaxDb);
+    out.global.mix = std::clamp(finiteOr(out.global.mix, 1.0f), 0.0f, 1.0f);
+    out.global.balance = std::clamp(finiteOr(out.global.balance, 0.0f), -1.0f, 1.0f);
+    out.global.calibrationDbfs = std::clamp(finiteOr(out.global.calibrationDbfs, -18.0f),
+                                            kCalibrationMinDbfs, kCalibrationMaxDbfs);
+    out.config.unitSeed = std::clamp(out.config.unitSeed, 0, kUnitSeedMax);
+    return out;
+}
+
+float computeStaticAutoGainDb(const EngineParams& params, bool mono) noexcept {
+    if (!params.global.autoGain) {
+        return 0.0f;
+    }
+    // Nominal -18 dBFS RMS pink/program audio has ~9 dB effective peak-follower
+    // crest factor (-9 dBFS peak at Calibration = -18 dBFS).
+    constexpr float kNominalProgramPeakDbfs = -9.0f;
+    const float gr0 = VarMuCell::staticGainReductionDb(
+        kNominalProgramPeakDbfs + params.channel[0].inputDb, params.channel[0].threshold,
+        params.channel[0].bias, params.global.calibrationDbfs, params.global.tap);
+    if (mono) {
+        return std::clamp(gr0, 0.0f, 18.0f);
+    }
+    const float gr1 = VarMuCell::staticGainReductionDb(
+        kNominalProgramPeakDbfs + params.channel[1].inputDb, params.channel[1].threshold,
+        params.channel[1].bias, params.global.calibrationDbfs, params.global.tap);
+    return std::clamp(0.5f * (gr0 + gr1), 0.0f, 18.0f);
+}
+
 } // namespace
 
 int MeshEngine::configIndex(OversamplingFactor factor, PhaseMode phase) noexcept {
@@ -58,8 +120,19 @@ void MeshEngine::prepareChain() noexcept {
     outputStage_.prepare(runRate);
     outputStage_.setAdaa(params_.config.outputAdaa);
     outputTransformer_.prepare(runRate, 2.0f, 0.9f);
-    mixGain_.prepare(sampleRate_ * static_cast<double>(factor), 0.005);
+    for (int ch = 0; ch < kMaxChannels; ++ch) {
+        inputGain_[ch].prepare(runRate, 0.005);
+        inputGain_[ch].reset(std::pow(10.0f, params_.channel[ch].inputDb / 20.0f));
+        outputGain_[ch].prepare(runRate, 0.005);
+        outputGain_[ch].reset(std::pow(10.0f, params_.channel[ch].outputDb / 20.0f));
+    }
+    mixGain_.prepare(runRate, 0.005);
     mixGain_.reset(std::clamp(params_.global.mix, 0.0f, 1.0f));
+    autoGainDb_ = computeStaticAutoGainDb(params_, mono_);
+    autoGainSmooth_.prepare(runRate, 0.010);
+    autoGainSmooth_.reset(std::pow(10.0f, autoGainDb_ / 20.0f));
+    toneColorSmooth_.prepare(runRate, 0.005);
+    toneColorSmooth_.reset(params_.global.toneChain ? params_.global.thdColor : 0.0f);
     chainActive_ = params_.global.toneChain && (params_.global.thdColor > 0.0f);
     if (!chainActive_) {
         inputTransformer_.reset();
@@ -70,11 +143,12 @@ void MeshEngine::prepareChain() noexcept {
 
 void MeshEngine::prepare(double sampleRate, int maxBlockSize) {
     sampleRate_ = (sampleRate > 0.0) ? sampleRate : 48000.0;
-    maxBlockSize_ = std::max(maxBlockSize, 0);
-    const int blockCapacity = std::max(maxBlockSize_, 1);
+    maxBlockSize_ = std::max(maxBlockSize, 1);
+    const int blockCapacity = maxBlockSize_;
     const int maxOsBlock = blockCapacity * 8;
 
     for (int ch = 0; ch < kMaxChannels; ++ch) {
+        sidechainInScratch_[ch].assign(static_cast<std::size_t>(blockCapacity), 0.0f);
         dryOs_[ch].assign(static_cast<std::size_t>(maxOsBlock), 0.0f);
         sidechainOs_[ch].assign(static_cast<std::size_t>(maxOsBlock), 0.0f);
         listenOs_[ch].assign(static_cast<std::size_t>(maxOsBlock), 0.0f);
@@ -85,12 +159,6 @@ void MeshEngine::prepare(double sampleRate, int maxBlockSize) {
     monoOutScratch_.assign(static_cast<std::size_t>(blockCapacity), 0.0f);
     inputMeter_.prepare(sampleRate_);
     outputMeter_.prepare(sampleRate_);
-    for (int ch = 0; ch < kMaxChannels; ++ch) {
-        inputGain_[ch].prepare(sampleRate_, 0.005);
-        inputGain_[ch].reset(1.0f);
-        outputGain_[ch].prepare(sampleRate_, 0.005);
-        outputGain_[ch].reset(1.0f);
-    }
 
     // Build every factor/phase combination up front. process() only reads from
     // these tables, so switching configurations never allocates on the audio
@@ -114,6 +182,7 @@ void MeshEngine::prepare(double sampleRate, int maxBlockSize) {
     lastOutput_[0] = 0.0f;
     lastOutput_[1] = 0.0f;
     hasProcessed_ = false;
+    meters_ = {};
     prepared_ = true;
 
     prepareCell();
@@ -143,12 +212,15 @@ void MeshEngine::reset() noexcept {
     lastOutput_[0] = 0.0f;
     lastOutput_[1] = 0.0f;
     hasProcessed_ = false;
-    autoGainDb_ = 0.0f;
+    autoGainDb_ = computeStaticAutoGainDb(params_, mono_);
+    autoGainSmooth_.reset(std::pow(10.0f, autoGainDb_ / 20.0f));
+    toneColorSmooth_.reset(params_.global.toneChain ? params_.global.thdColor : 0.0f);
+    meters_ = {};
     inputMeter_.reset();
     outputMeter_.reset();
     for (int ch = 0; ch < kMaxChannels; ++ch) {
-        inputGain_[ch].reset(1.0f);
-        outputGain_[ch].reset(1.0f);
+        inputGain_[ch].reset(std::pow(10.0f, params_.channel[ch].inputDb / 20.0f));
+        outputGain_[ch].reset(std::pow(10.0f, params_.channel[ch].outputDb / 20.0f));
     }
     mixGain_.reset(std::clamp(params_.global.mix, 0.0f, 1.0f));
 }
@@ -162,6 +234,8 @@ void MeshEngine::setGainCell(IGainCell* gainCell) noexcept {
 
 void MeshEngine::setMono(bool mono) noexcept {
     mono_ = mono;
+    autoGainDb_ = computeStaticAutoGainDb(params_, mono_);
+    autoGainSmooth_.setTarget(std::pow(10.0f, autoGainDb_ / 20.0f));
 }
 
 void MeshEngine::setMetering(bool enabled) noexcept {
@@ -205,24 +279,47 @@ float MeshEngine::levelMatchTrimDb() const noexcept {
     return input - output;
 }
 
-void MeshEngine::setParams(const EngineParams& params) noexcept {
+void MeshEngine::setParams(const EngineParams& rawParams) noexcept {
+    const EngineParams params = sanitizedParams(rawParams);
     const int newConfig = configIndex(params.config.liveOversampling, params.config.phaseMode);
     const bool configChanged = (newConfig != activeConfig_);
-    const bool autoGainWasEnabled = params_.global.autoGain;
     const bool modeChanged = (params.global.topology != params_.global.topology) ||
                              (params.global.source != params_.global.source) ||
                              (params.global.sidechainListen != params_.global.sidechainListen) ||
                              (params.global.delta != params_.global.delta) ||
                              (params.global.trueBypass != params_.global.trueBypass);
     params_ = params;
-    if (params_.global.autoGain && !autoGainWasEnabled) {
-        autoGainDb_ = 0.0f;
+
+    autoGainDb_ = computeStaticAutoGainDb(params_, mono_);
+    const float autoGainTarget = std::pow(10.0f, autoGainDb_ / 20.0f);
+    const float toneTarget = params_.global.toneChain ? params_.global.thdColor : 0.0f;
+    const float inTarget0 = std::pow(10.0f, params_.channel[0].inputDb / 20.0f);
+    const float inTarget1 = std::pow(10.0f, params_.channel[1].inputDb / 20.0f);
+    const float outTarget0 = std::pow(10.0f, params_.channel[0].outputDb / 20.0f);
+    const float outTarget1 = std::pow(10.0f, params_.channel[1].outputDb / 20.0f);
+    if (!hasProcessed_) {
+        autoGainSmooth_.reset(autoGainTarget);
+        toneColorSmooth_.reset(toneTarget);
+        inputGain_[0].reset(inTarget0);
+        inputGain_[1].reset(inTarget1);
+        outputGain_[0].reset(outTarget0);
+        outputGain_[1].reset(outTarget1);
+        mixGain_.reset(params_.global.mix);
+    } else {
+        autoGainSmooth_.setTarget(autoGainTarget);
+        toneColorSmooth_.setTarget(toneTarget);
+        inputGain_[0].setTarget(inTarget0);
+        inputGain_[1].setTarget(inTarget1);
+        outputGain_[0].setTarget(outTarget0);
+        outputGain_[1].setTarget(outTarget1);
+        mixGain_.setTarget(params_.global.mix);
     }
 
     if (prepared_ && configChanged) {
         activeConfig_ = newConfig;
         latency_ = oversamplers_[activeConfig_].latencySamples();
         oversamplers_[activeConfig_].reset();
+        sidechainOversamplers_[activeConfig_].reset();
         prepareCell();
         prepareChain();
         if (hasProcessed_) {
@@ -235,18 +332,18 @@ void MeshEngine::setParams(const EngineParams& params) noexcept {
             gainCell_->setParams(params_);
         }
         outputStage_.setAdaa(params_.config.outputAdaa);
-        const bool colorActive = params_.global.toneChain && (params_.global.thdColor > 0.0f);
+        const bool colorActive =
+            params_.global.toneChain &&
+            ((params_.global.thdColor > 0.0f) || (toneColorSmooth_.current() > 1.0e-4f));
         if (colorActive != chainActive_) {
             chainActive_ = colorActive;
             if (!chainActive_) {
-                // Returning to Color 0: clear any accumulated flux and sag so
-                // the next active block starts from rest.
                 inputTransformer_.reset();
                 outputStage_.reset();
                 outputTransformer_.reset();
             }
         }
-        if (prepared_ && modeChanged && hasProcessed_ && (crossfadeRemaining_ == 0)) {
+        if (prepared_ && modeChanged && hasProcessed_) {
             crossfadeLength_ =
                 std::max(1, static_cast<int>(std::lround(kCrossfadeSeconds * sampleRate_)));
             crossfadeRemaining_ = crossfadeLength_;
@@ -265,7 +362,11 @@ bool MeshEngine::isAtRest() const noexcept {
                          !outputTransformer_.isAtRest())) {
         return false;
     }
-    return oversamplers_[activeConfig_].isAtRest();
+    if (autoGainSmooth_.isSmoothing()) {
+        return false;
+    }
+    return oversamplers_[activeConfig_].isAtRest() &&
+           sidechainOversamplers_[activeConfig_].isAtRest();
 }
 
 void MeshEngine::advanceBypass(const float* const* channels, int activeChannels, int offset,
@@ -306,10 +407,32 @@ void MeshEngine::processWet(float* const* channels, int activeChannels, int offs
     mixGain_.setTarget(mixTarget);
     if (!listen &&
         (params_.global.delta || (mixTarget < 1.0f) || (mixGain_.current() < 1.0f - 1.0e-4f))) {
-        // dry_os is tapped immediately after the input upsampler (ADR 0003).
+        // dry_os is tapped immediately after the input upsampler (pre-Input gain),
+        // so Delta and parallel Mix blend against unprocessed dry audio (ADR 0003).
         for (int ch = 0; ch < kMaxChannels; ++ch) {
             std::memcpy(dryOs_[ch].data(), os[ch],
                         sizeof(float) * static_cast<std::size_t>(osSamples));
+        }
+    }
+
+    // Apply Input trim to the wet path (in the oversampled domain so dry_os stays
+    // at unity and Mix -> 0% converges seamlessly to bypassOut_). Skip the loop
+    // in the common static 0 dB Input case.
+    const bool inputSmoothing = inputGain_[0].isSmoothing() || inputGain_[1].isSmoothing();
+    if (inputSmoothing) {
+        for (int i = 0; i < osSamples; ++i) {
+            const float g0 = inputGain_[0].next();
+            const float g1 = inputGain_[1].next();
+            os[0][i] *= g0;
+            os[1][i] *= (activeChannels >= 2) ? g1 : g0;
+        }
+    } else if ((std::fabs(inputGain_[0].target() - 1.0f) > 1.0e-5f) ||
+               (std::fabs(inputGain_[1].target() - 1.0f) > 1.0e-5f)) {
+        const float g0 = inputGain_[0].target();
+        const float g1 = (activeChannels >= 2) ? inputGain_[1].target() : g0;
+        for (int i = 0; i < osSamples; ++i) {
+            os[0][i] *= g0;
+            os[1][i] *= g1;
         }
     }
 
@@ -333,11 +456,21 @@ void MeshEngine::processWet(float* const* channels, int activeChannels, int offs
     if (useSidechain) {
         if (params_.global.source == SidechainSource::External) {
             if ((externalSidechain != nullptr) && (externalSidechain[0] != nullptr)) {
-                const float* external[2] = {
-                    externalSidechain[0] + offset,
+                const float* rawExt0 = externalSidechain[0] + offset;
+                const float* rawExt1 =
                     ((externalChannels >= 2) && (externalSidechain[1] != nullptr))
                         ? (externalSidechain[1] + offset)
-                        : (externalSidechain[0] + offset)};
+                        : rawExt0;
+                // Sanitize external sidechain BEFORE upsampling so a NaN/Inf sample
+                // cannot poison the minimum-phase IIR oversampler biquad state.
+                std::memcpy(sidechainInScratch_[0].data(), rawExt0,
+                            sizeof(float) * static_cast<std::size_t>(numSamples));
+                std::memcpy(sidechainInScratch_[1].data(), rawExt1,
+                            sizeof(float) * static_cast<std::size_t>(numSamples));
+                sanitizeBuffer(sidechainInScratch_[0].data(), numSamples);
+                sanitizeBuffer(sidechainInScratch_[1].data(), numSamples);
+                const float* external[2] = {sidechainInScratch_[0].data(),
+                                            sidechainInScratch_[1].data()};
                 float* const* externalOs = sidechainOversamplers_[activeConfig_].upsample(
                     external, kMaxChannels, numSamples);
                 for (int ch = 0; ch < kMaxChannels; ++ch) {
@@ -373,12 +506,27 @@ void MeshEngine::processWet(float* const* channels, int activeChannels, int offs
         sidechainPointers[1] = sidechainOs_[1].data();
     }
 
-    const float color = params_.global.thdColor;
-    if (chainActive_ && (color > 0.0f)) {
-        inputTransformer_.process(os[0], os[1], osSamples, color);
+    // Advance smoothed tone color over the block; process tone chain whenever
+    // active or ramping down to 0 so Color automation stays zipper-free.
+    float blockColor = toneColorSmooth_.current();
+    if (toneColorSmooth_.isSmoothing()) {
+        for (int i = 0; i < osSamples; ++i) {
+            blockColor = toneColorSmooth_.next();
+        }
+    }
+    const bool runTone = params_.global.toneChain && (blockColor > 1.0e-4f);
+    if (!runTone && chainActive_) {
+        chainActive_ = false;
+        inputTransformer_.reset();
+        outputStage_.reset();
+        outputTransformer_.reset();
+    } else if (runTone) {
+        chainActive_ = true;
+        inputTransformer_.process(os[0], os[1], osSamples, blockColor);
     }
 
-    float cellGrDb = 0.0f;
+    float gr0 = 0.0f;
+    float gr1 = 0.0f;
     if (gainCell_ != nullptr) {
         GainCellBlock block{};
         block.numSamples = osSamples;
@@ -391,8 +539,11 @@ void MeshEngine::processWet(float* const* channels, int activeChannels, int offs
         block.listen[0] = listen ? listenOs_[0].data() : nullptr;
         block.listen[1] = listen ? listenOs_[1].data() : nullptr;
         gainCell_->process(block);
-        cellGrDb = 0.5f * (block.gainReductionDb[0] + block.gainReductionDb[1]);
+        gr0 = block.gainReductionDb[0];
+        gr1 = mono ? gr0 : block.gainReductionDb[1];
     }
+    meters_.gainReductionDb[0] = listen ? 0.0f : gr0;
+    meters_.gainReductionDb[1] = listen ? 0.0f : gr1;
 
     if (listen) {
         // Monitor the conditioned key with no output stage and no further GR.
@@ -409,9 +560,9 @@ void MeshEngine::processWet(float* const* channels, int activeChannels, int offs
             }
         }
     } else {
-        if (chainActive_ && (color > 0.0f)) {
-            outputStage_.process(os[0], os[1], osSamples, color);
-            outputTransformer_.process(os[0], os[1], osSamples, color);
+        if (runTone) {
+            outputStage_.process(os[0], os[1], osSamples, blockColor);
+            outputTransformer_.process(os[0], os[1], osSamples, blockColor);
         }
         if (midSide) {
             for (int i = 0; i < osSamples; ++i) {
@@ -422,19 +573,30 @@ void MeshEngine::processWet(float* const* channels, int activeChannels, int offs
             }
         }
 
-        if (params_.global.autoGain) {
-            // Static-analytical makeup: follow the reported GR slowly (2 s) so
-            // a short transient cannot pump the output level.
-            const double osRate = sampleRate_ * static_cast<double>(factor);
-            const double alpha = 1.0 - std::exp(-static_cast<double>(osSamples) / (1.5 * osRate));
-            autoGainDb_ += static_cast<float>(alpha * (cellGrDb - autoGainDb_));
-            const float makeup = std::pow(10.0f, autoGainDb_ / 20.0f);
-            for (int ch = 0; ch < kMaxChannels; ++ch) {
+        // Static analytical Auto Gain (smoothed only on parameter changes; zero
+        // live RMS pumping) plus per-channel Output gain applied to the wet path.
+        const bool outSmoothing = outputGain_[0].isSmoothing() || outputGain_[1].isSmoothing() ||
+                                  autoGainSmooth_.isSmoothing();
+        if (outSmoothing) {
+            for (int i = 0; i < osSamples; ++i) {
+                const float autoLinear = autoGainSmooth_.next();
+                const float out0 = outputGain_[0].next() * autoLinear;
+                const float out1 = outputGain_[1].next() * autoLinear;
+                os[0][i] *= out0;
+                os[1][i] *= (activeChannels >= 2) ? out1 : out0;
+            }
+        } else {
+            const float out0 = outputGain_[0].target() * autoGainSmooth_.target();
+            const float out1 =
+                (activeChannels >= 2) ? (outputGain_[1].target() * autoGainSmooth_.target()) : out0;
+            if ((std::fabs(out0 - 1.0f) > 1.0e-5f) || (std::fabs(out1 - 1.0f) > 1.0e-5f)) {
                 for (int i = 0; i < osSamples; ++i) {
-                    os[ch][i] *= makeup;
+                    os[0][i] *= out0;
+                    os[1][i] *= out1;
                 }
             }
         }
+
         if (params_.global.delta) {
             for (int ch = 0; ch < kMaxChannels; ++ch) {
                 for (int i = 0; i < osSamples; ++i) {
@@ -464,20 +626,6 @@ void MeshEngine::processWet(float* const* channels, int activeChannels, int offs
         outputPointers[1] = monoOutScratch_.data();
     }
     oversamplers_[activeConfig_].downsample(outputPointers, kMaxChannels, numSamples);
-
-    const float outTarget0 = std::pow(10.0f, params_.channel[0].outputDb / 20.0f);
-    const float outTarget1 = std::pow(10.0f, params_.channel[1].outputDb / 20.0f);
-    outputGain_[0].setTarget(outTarget0);
-    outputGain_[1].setTarget(outTarget1);
-    // Apply the smoothed gain on every block (see the input-gain note above).
-    // Listen monitors the conditioned key, so it stays pre-output-gain.
-    if (!listen) {
-        for (int i = 0; i < numSamples; ++i) {
-            for (int ch = 0; ch < activeChannels; ++ch) {
-                outputPointers[ch][i] *= outputGain_[ch].next();
-            }
-        }
-    }
 }
 
 void MeshEngine::applyCrossfade(float* const* channels, int activeChannels, int offset,
@@ -541,40 +689,34 @@ void MeshEngine::processWithSidechain(float* const* channels, int numChannels,
         return;
     }
 
+    meters_.inputRmsDb[0] = bufferRmsDb(channels[0], numSamples);
+    meters_.inputRmsDb[1] =
+        (activeChannels >= 2) ? bufferRmsDb(channels[1], numSamples) : meters_.inputRmsDb[0];
+
     if (metering_) {
         inputMeter_.process(channels[0], (activeChannels >= 2) ? channels[1] : nullptr, numSamples);
     }
-    const float inputTarget0 = std::pow(10.0f, params_.channel[0].inputDb / 20.0f);
-    const float inputTarget1 = std::pow(10.0f, params_.channel[1].inputDb / 20.0f);
-    inputGain_[0].setTarget(inputTarget0);
-    inputGain_[1].setTarget(inputTarget1);
-    // Apply the smoothed gain on every block: only multiplying while the
-    // smoother is catching a new target drops the gain at steady state.
-    for (int i = 0; i < numSamples; ++i) {
-        for (int channel = 0; channel < activeChannels; ++channel) {
-            channels[channel][i] *= inputGain_[channel].next();
-        }
-    }
 
     const bool trueBypass = params_.global.trueBypass;
-    const bool dryOnly = trueBypass || ((params_.global.mix <= 0.0f) && !params_.global.delta);
-    // The integer-delay dry copy is only read by Mix < 100%, True Bypass, or a
-    // live configuration crossfade. At the common 100% wet setting, skip the
-    // per-sample ring entirely; a subsequent move toward dry starts filling it.
-    const bool needDry = dryOnly || (params_.global.mix < 1.0f) || (crossfadeRemaining_ > 0);
-    const int chunkLimit = (maxBlockSize_ > 0) ? maxBlockSize_ : numSamples;
+    const bool mixAtZero = (params_.global.mix <= 0.0f) && (mixGain_.current() <= 1.0e-4f);
+    const bool dryOnly =
+        trueBypass || (mixAtZero && !params_.global.delta && !params_.global.sidechainListen);
+    const int chunkLimit = std::max(maxBlockSize_, 1);
 
+    // Keep the base-rate integer-delay dry ring warm so True Bypass, Mix 0%,
+    // and live configuration/mode crossfades always have phase-exact dry audio.
     for (int offset = 0; offset < numSamples; offset += chunkLimit) {
         const int chunk = std::min(chunkLimit, numSamples - offset);
 
-        if (needDry) {
-            advanceBypass(channels, activeChannels, offset, chunk);
-        }
+        advanceBypass(channels, activeChannels, offset, chunk);
 
         // Keep the wet path running at Mix = 0 so the cell and filters stay
-        // warm; True Bypass freezes them.
+        // warm; True Bypass freezes them and zeroes reported GR.
         if (!trueBypass) {
             processWet(channels, activeChannels, offset, chunk, sidechain, sidechainChannels);
+        } else {
+            meters_.gainReductionDb[0] = 0.0f;
+            meters_.gainReductionDb[1] = 0.0f;
         }
 
         if (dryOnly) {
@@ -594,6 +736,9 @@ void MeshEngine::processWithSidechain(float* const* channels, int numChannels,
         sanitizeBuffer(channels[channel], numSamples);
         lastOutput_[channel] = channels[channel][numSamples - 1];
     }
+    meters_.outputRmsDb[0] = bufferRmsDb(channels[0], numSamples);
+    meters_.outputRmsDb[1] =
+        (activeChannels >= 2) ? bufferRmsDb(channels[1], numSamples) : meters_.outputRmsDb[0];
     if (metering_) {
         outputMeter_.process(channels[0], (activeChannels >= 2) ? channels[1] : nullptr,
                              numSamples);

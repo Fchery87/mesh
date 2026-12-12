@@ -1,5 +1,6 @@
 # 04: Implement Min-Phase IIR and Linear-Phase FIR oversampling with in-domain Mix, Delta, and latency reporting
 
+Status: done
 Spec: [v1-varimu-leveler.md](../../specs/v1-varimu-leveler.md#3-phase-safe-parallel-mix-auto-gain-level-match-true-bypass-and-delta)
 Blocked by: 01
 Size: medium

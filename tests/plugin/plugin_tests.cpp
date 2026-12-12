@@ -203,7 +203,15 @@ struct HostGainReductionInfo {
     virtual double getGainReductionValueInDb() = 0;
 };
 
-constexpr std::uint32_t kGainReductionIid[4] = {0x8e3c292c, 0x95924f9d, 0xb2590b1e, 0x100e4198};
+#if defined(_WIN32)
+constexpr unsigned char kGainReductionIid[16] = {
+    0x2c, 0x29, 0x3c, 0x8e, 0x92, 0x95, 0x9d, 0x4f, 0xb2, 0x59, 0x0b, 0x1e, 0x10, 0x0e, 0x41, 0x98,
+};
+#else
+constexpr unsigned char kGainReductionIid[16] = {
+    0x8e, 0x3c, 0x29, 0x2c, 0x95, 0x92, 0x4f, 0x9d, 0xb2, 0x59, 0x0b, 0x1e, 0x10, 0x0e, 0x41, 0x98,
+};
+#endif
 
 void makeGainReductionIid(char iid[16]) {
     std::memcpy(iid, kGainReductionIid, sizeof(kGainReductionIid));
@@ -932,4 +940,153 @@ TEST_CASE("Preset loads while the Drawer is toggled stay safe") {
         processor.processBlock(buffer, midi);
         REQUIRE(bufferIsFinite(buffer));
     }
+}
+
+TEST_CASE("Ticket 11: PreSonus IGainReductionInfo matches Windows COM INLINE_UID layout") {
+    MeshAudioProcessor processor;
+    auto* extensions = processor.getVST3ClientExtensions();
+    REQUIRE(extensions != nullptr);
+
+    // Exact VST3 INLINE_UID(0x8e3c292c, 0x95924f9d, 0xb2590b1e, 0x100e4198)
+    // layout under Windows COM_COMPATIBLE == 1.
+    const unsigned char comIid[16] = {
+        0x2c, 0x29, 0x3c, 0x8e, 0x92, 0x95, 0x9d, 0x4f,
+        0xb2, 0x59, 0x0b, 0x1e, 0x10, 0x0e, 0x41, 0x98,
+    };
+    Steinberg::TUID iid{};
+    std::memcpy(iid, comIid, 16);
+    void* obj = nullptr;
+    const auto res = extensions->queryIEditController(iid, &obj);
+    CHECK(res == 0);
+    CHECK(obj != nullptr);
+    if (obj != nullptr) {
+        static_cast<HostGainReductionInfo*>(obj)->release();
+    }
+}
+
+TEST_CASE("Ticket 11: Repeated state save/reload/A-B does not exponentially nest XML") {
+    MeshAudioProcessor processor;
+    setValue(processor, mesh_ids::chThreshold[0], 5.0f);
+    processor.copyAtoB();
+    processor.toggleAB();
+    setValue(processor, mesh_ids::chThreshold[0], 8.0f);
+
+    juce::MemoryBlock firstBlob;
+    processor.getStateInformation(firstBlob);
+    const std::size_t initialSize = firstBlob.getSize();
+    REQUIRE(initialSize > 0);
+
+    juce::MemoryBlock blob = firstBlob;
+    for (int cycle = 0; cycle < 6; ++cycle) {
+        MeshAudioProcessor restored;
+        restored.setStateInformation(blob.getData(), static_cast<int>(blob.getSize()));
+        restored.toggleAB();
+        restored.copyAtoB();
+        blob.reset();
+        restored.getStateInformation(blob);
+    }
+
+    INFO("initialSize=" << initialSize << " after 6 cycles=" << blob.getSize());
+    CHECK(blob.getSize() < initialSize * 2u);
+}
+
+TEST_CASE("Ticket 11: Corrupt slotB, bad version string, and NaN XML params are sanitized") {
+    MeshAudioProcessor processor;
+    processor.prepareToPlay(48000.0, 256);
+
+    // 1. Version string "1abc" must be rejected as invalid.
+    {
+        auto tree = processor.currentStateTree();
+        tree.setProperty("stateVersion", "1abc", nullptr);
+        setValue(processor, mesh_ids::chThreshold[0], 7.0f);
+        juce::MemoryBlock blob;
+        if (auto xml = tree.createXml()) {
+            juce::AudioProcessor::copyXmlToBinary(*xml, blob);
+        }
+        processor.setStateInformation(blob.getData(), static_cast<int>(blob.getSize()));
+        CHECK(rawValue(processor, mesh_ids::chThreshold[0]) == doctest::Approx(0.0f));
+    }
+
+    // 2. Corrupt slotB with wrong root tag must not corrupt APVTS on toggleAB.
+    {
+        auto tree = processor.currentStateTree();
+        tree.setProperty("slotB", "<Evil/>", nullptr);
+        juce::MemoryBlock blob;
+        if (auto xml = tree.createXml()) {
+            juce::AudioProcessor::copyXmlToBinary(*xml, blob);
+        }
+        processor.setStateInformation(blob.getData(), static_cast<int>(blob.getSize()));
+        processor.toggleAB();
+        CHECK(processor.valueTreeState().state.hasType("MeshState"));
+    }
+
+    // 3. NaN parameter value in XML must not poison audio output.
+    {
+        auto tree = processor.currentStateTree();
+        for (int i = 0; i < tree.getNumChildren(); ++i) {
+            auto child = tree.getChild(i);
+            if (child.getProperty("id").toString() == mesh_ids::chInput[0]) {
+                child.setProperty("value", "NaN", nullptr);
+            }
+        }
+        juce::MemoryBlock blob;
+        if (auto xml = tree.createXml()) {
+            juce::AudioProcessor::copyXmlToBinary(*xml, blob);
+        }
+        processor.setStateInformation(blob.getData(), static_cast<int>(blob.getSize()));
+        juce::AudioBuffer<float> buffer(2, 256);
+        juce::MidiBuffer midi;
+        fillSine(buffer);
+        processor.processBlock(buffer, midi);
+        REQUIRE(bufferIsFinite(buffer));
+        CHECK(buffer.getRMSLevel(0, 0, 256) > 0.05f);
+    }
+}
+
+TEST_CASE("Ticket 11: MeshValueFormat VAR times match mesh_dsp::ballisticsFor logarithmic law") {
+    const auto expected = mesh_dsp::ballisticsFor(mesh_dsp::TimeConstant::Var2, 0.5f, 0.5f);
+    const juce::String attackText = mesh::ui::formatAttackMs(7, 0.5f);
+    const juce::String releaseText = mesh::ui::formatReleaseMs(7, 0.5f);
+    INFO("VAR2 0.5: DSP=" << expected.attackMs << "ms/" << expected.releaseMs << "ms UI="
+                          << attackText.toStdString() << "/" << releaseText.toStdString());
+    CHECK(attackText == (juce::String(expected.attackMs, 1) + " ms"));
+    CHECK(releaseText == (juce::String(static_cast<int>(std::lround(expected.releaseMs))) + " ms"));
+}
+
+TEST_CASE("Ticket 11: True Bypass zeroes reported GR and getTailLengthSeconds is non-zero") {
+    MeshAudioProcessor processor;
+    processor.prepareToPlay(48000.0, 256);
+    CHECK(processor.getTailLengthSeconds() > 0.0);
+
+    setValue(processor, mesh_ids::chThreshold[0], 10.0f);
+    setValue(processor, mesh_ids::chThreshold[1], 10.0f);
+    juce::AudioBuffer<float> buffer(2, 256);
+    juce::MidiBuffer midi;
+    for (int i = 0; i < 40; ++i) {
+        fillSine(buffer, 0.8f);
+        processor.processBlock(buffer, midi);
+    }
+    REQUIRE(processor.gainReductionDb() > 3.0f);
+
+    setValue(processor, mesh_ids::bypass, 1.0f);
+    fillSine(buffer, 0.8f);
+    processor.processBlock(buffer, midi);
+    CHECK(processor.gainReductionDb() == doctest::Approx(0.0f));
+    CHECK(processor.channelGainReductionDb(0) == doctest::Approx(0.0f));
+}
+
+TEST_CASE("Ticket 11: Level-Match on silence does not apply a false match") {
+    MeshAudioProcessor processor;
+    processor.prepareToPlay(48000.0, 512);
+    const int before = processor.levelMatchApplyCount();
+    processor.triggerLevelMatch();
+    juce::AudioBuffer<float> silence(2, 512);
+    juce::MidiBuffer midi;
+    for (int i = 0; i < 320; ++i) {
+        silence.clear();
+        processor.processBlock(silence, midi);
+    }
+    processor.flushAsyncUpdates();
+    CHECK(processor.levelMatchApplyCount() == before);
+    CHECK_FALSE(processor.isLevelMatchMeasuring());
 }

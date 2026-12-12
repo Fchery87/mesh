@@ -1,5 +1,6 @@
 # 08: Wire complete mesh_dsp engine into JUCE 9 processor and pass pluginval v2
 
+Status: done
 Spec: [v1-varimu-leveler.md](../../specs/v1-varimu-leveler.md#6-daw-agnostic-vst3-robustness-and-audio-thread-safety)
 Blocked by: 06, 07
 Size: medium

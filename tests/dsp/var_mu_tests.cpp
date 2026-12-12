@@ -332,24 +332,23 @@ TEST_CASE("Non-finite parameters are rejected without touching the table") {
     CHECK(std::abs(cell.controlVoltage()) < 1.0e-6f);
 }
 
-TEST_CASE("Calibration shifts the drive level") {
+TEST_CASE("Calibration shifts analog drive and harmonic color while preserving unity gain") {
     mesh_dsp::VarMuCell cell;
     cell.prepare(kRate, kBlock);
 
-    auto peakAt = [&](float calibrationDbfs) {
+    auto thdAt = [&](float calibrationDbfs) {
         mesh_dsp::EngineParams params = defaultParams();
         params.global.calibrationDbfs = calibrationDbfs;
         cell.setParams(params);
         cell.setControlVoltage(cell.controlVoltageForReductionDb(8.0f));
-        const std::vector<float> output = renderSine(cell, -12.0);
-        return *std::max_element(output.begin(), output.end());
+        return analyse(renderSine(cell, -12.0));
     };
 
-    const double coolPeak = peakAt(-18.0f);
-    const double hotPeak = peakAt(-14.0f);
+    const Spectrum cool = thdAt(-18.0f);
+    const Spectrum hot = thdAt(-12.0f);
 
-    CHECK(coolPeak > 0.0);
-    CHECK(hotPeak > coolPeak);
+    CHECK(cool.fundamental > 0.0);
+    CHECK(hot.thdPercent > cool.thdPercent * 1.3);
 }
 
 TEST_CASE("THD/Color 0 matches the small-signal gain of the full curve") {
@@ -372,13 +371,14 @@ TEST_CASE("THD/Color 0 matches the small-signal gain of the full curve") {
     CHECK(linear.thdPercent < 0.01);
 }
 
-TEST_CASE("Calibration maps the digital drive ratio") {
+TEST_CASE("Calibration acts as a zero-sum operating reference for small signals and detector") {
     mesh_dsp::VarMuCell cell;
     cell.prepare(kRate, kBlock);
 
     auto peakAt = [&](float calibrationDbfs) {
         mesh_dsp::EngineParams params = defaultParams();
         params.global.calibrationDbfs = calibrationDbfs;
+        params.global.thdColor = 0.0f;
         cell.setParams(params);
         cell.setControlVoltage(cell.controlVoltageForReductionDb(8.0f));
         const std::vector<float> output = renderSine(cell, -40.0);
@@ -387,10 +387,25 @@ TEST_CASE("Calibration maps the digital drive ratio") {
 
     const double coolPeak = peakAt(-18.0f);
     const double hotPeak = peakAt(-12.0f);
-    const double expectedRatio = std::pow(10.0, 6.0 / 20.0);
 
     REQUIRE(coolPeak > 0.0);
-    CHECK((hotPeak / coolPeak) == doctest::Approx(expectedRatio).epsilon(0.02));
+    CHECK((hotPeak / coolPeak) == doctest::Approx(1.0).epsilon(0.01));
+
+    // In closed-loop mode, hotter Calibration (-12 vs -18 dBFS) drives the
+    // detector +6 dB harder and produces measurably more GR.
+    auto closedGrAt = [&](float calibrationDbfs) {
+        mesh_dsp::EngineParams params = defaultParams();
+        params.global.calibrationDbfs = calibrationDbfs;
+        params.global.thdColor = 0.0f;
+        params.channel[0].threshold = 7.0f;
+        params.channel[1].threshold = 7.0f;
+        mesh_dsp::VarMuCell closed;
+        closed.prepare(kRate, kBlock);
+        closed.setParams(params);
+        (void)renderSine(closed, -12.0);
+        return closed.gainReductionDb(0);
+    };
+    CHECK(closedGrAt(-12.0f) > closedGrAt(-18.0f) + 2.0f);
 }
 
 TEST_CASE("Color 200% scales harmonic drive smoothly") {

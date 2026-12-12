@@ -16,7 +16,7 @@ namespace {
 constexpr int closedWidth() {
     return mesh::ui::baseWidth;
 }
-constexpr int kTopBarHeight = closedHeight - (telemetryHeight + row1Height + row2Height);
+constexpr int kTopBarHeight = mesh::ui::topBarHeight;
 constexpr float kKnobCellHeight = 100.0f;
 
 juce::Label& styleLabel(juce::Label& label, float size, juce::Colour colourValue,
@@ -36,9 +36,15 @@ juce::String formatTimeChoice(float value) {
 class MeshAudioProcessorEditor::Content final : public juce::Component {
 public:
     std::function<void()> onResized;
+    std::function<void()> onTopBarContextMenu;
     void resized() override {
         if (onResized) {
             onResized();
+        }
+    }
+    void mouseDown(const juce::MouseEvent& event) override {
+        if (event.mods.isPopupMenu() && (event.y < kTopBarHeight) && onTopBarContextMenu) {
+            onTopBarContextMenu();
         }
     }
 };
@@ -49,7 +55,7 @@ public:
         const auto bounds = getLocalBounds().toFloat();
         g.setColour(colour(bgControl));
         g.fillRoundedRectangle(bounds, 4.0f);
-        g.setColour(juce::Colour(0xff3a3f49));
+        g.setColour(colour(borderLogo));
         g.drawRoundedRectangle(bounds.reduced(0.5f), 4.0f, 1.0f);
 
         juce::Path mark;
@@ -156,10 +162,35 @@ public:
         };
         styleSlider(attack_);
         styleSlider(release_);
-        attackAttachment_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-            processor_.valueTreeState(), mesh_ids::chAttack[channel_], attack_);
-        releaseAttachment_ = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
-            processor_.valueTreeState(), mesh_ids::chRelease[channel_], release_);
+        const auto bindGangedSlider = [this](juce::Slider& slider, const char* paramId,
+                                             std::unique_ptr<juce::ParameterAttachment>& attach,
+                                             bool& updatingFlag) {
+            if (auto* param = dynamic_cast<juce::RangedAudioParameter*>(
+                    processor_.valueTreeState().getParameter(paramId))) {
+                attach = std::make_unique<juce::ParameterAttachment>(
+                    *param,
+                    [&slider, &updatingFlag, this](float value) {
+                        updatingFlag = true;
+                        slider.setValue(static_cast<double>(value), juce::dontSendNotification);
+                        updatingFlag = false;
+                        refreshLabels();
+                    },
+                    &processor_.undoManager());
+                attach->sendInitialUpdate();
+            }
+            slider.onDragStart = [this, paramId] { processor_.beginParameterGesture(paramId); };
+            slider.onValueChange = [this, &slider, paramId, &updatingFlag] {
+                if (!updatingFlag) {
+                    processor_.setGangedParameterValue(paramId,
+                                                       static_cast<float>(slider.getValue()));
+                }
+                refreshLabels();
+            };
+            slider.onDragEnd = [this, paramId] { processor_.endParameterGesture(paramId); };
+        };
+        bindGangedSlider(attack_, mesh_ids::chAttack[channel_], attackAttachment_, updatingAttack_);
+        bindGangedSlider(release_, mesh_ids::chRelease[channel_], releaseAttachment_,
+                         updatingRelease_);
         addAndMakeVisible(attack_);
         addAndMakeVisible(release_);
 
@@ -175,16 +206,15 @@ public:
         styleLabel(summary_, 9.5f, colour(inkMuted), juce::Justification::centred);
         addAndMakeVisible(summary_);
 
-        attack_.onValueChange = [this] { refreshLabels(); };
-        release_.onValueChange = [this] { refreshLabels(); };
         refresh();
     }
 
     void setSecondaryMono(bool mono) {
         mono_ = mono;
         monoLabel_ = mono;
+        setEnabled(!mono);
         setAlpha(mono ? 0.38f : 1.0f);
-        setInterceptsMouseClicks(!mono, true);
+        setInterceptsMouseClicks(!mono, !mono);
         refresh();
     }
 
@@ -208,10 +238,12 @@ public:
             releaseValue_.setVisible(variable);
             summary_.setVisible(!variable);
             if (!variable) {
-                const juce::String kind = mode.programDependent ? "Prog-Dep" : "Fixed";
-                const juce::String behaviour = mode.programDependent ? "dual-cap" : "single-RC";
-                summary_.setText(kind + " " + juce::String(mode.attackMinMs, 1) + " ms / " +
-                                     formatFixedRelease(mode.releaseMinMs) + "  " + behaviour,
+                const auto b = timeModeBallistics(timeIndex, 0.5f, 0.5f);
+                const juce::String kind =
+                    mode.programDependent ? "Dual-cap Program-Dependent" : "Fixed";
+                const juce::String behaviour = mode.programDependent ? "" : "  single-RC";
+                summary_.setText(kind + " " + juce::String(b.attackMs, 1) + " ms / " +
+                                     formatFixedRelease(b.releaseMs) + behaviour,
                                  juce::dontSendNotification);
             }
             repaint();
@@ -325,8 +357,10 @@ private:
     std::unique_ptr<RotaryKnob> output_;
     juce::Slider attack_;
     juce::Slider release_;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attackAttachment_;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> releaseAttachment_;
+    bool updatingAttack_ = false;
+    bool updatingRelease_ = false;
+    std::unique_ptr<juce::ParameterAttachment> attackAttachment_;
+    std::unique_ptr<juce::ParameterAttachment> releaseAttachment_;
     juce::Label attackName_;
     juce::Label attackValue_;
     juce::Label releaseName_;
@@ -351,6 +385,7 @@ MeshAudioProcessorEditor::MeshAudioProcessorEditor(MeshAudioProcessor& processor
 
     content_ = std::make_unique<Content>();
     content_->onResized = [this] { layoutContent(); };
+    content_->onTopBarContextMenu = [this] { showScaleMenu(); };
     addAndMakeVisible(*content_);
 
     logo_ = std::make_unique<LogoMark>();
@@ -462,11 +497,11 @@ MeshAudioProcessorEditor::MeshAudioProcessorEditor(MeshAudioProcessor& processor
     content_->addAndMakeVisible(*topology_);
     content_->addAndMakeVisible(*linkKnob_);
 
-    const bool monoLayout = (processor_.getBus(false, 0) != nullptr) &&
-                            (processor_.getBus(false, 0)->getNumberOfChannels() == 1);
-    ch1Bank_->setMono(monoLayout);
-    ch2Bank_->setSecondaryMono(monoLayout);
-    if (monoLayout) {
+    monoLayout_ = (processor_.getBus(false, 0) != nullptr) &&
+                  (processor_.getBus(false, 0)->getNumberOfChannels() == 1);
+    ch1Bank_->setMono(monoLayout_);
+    ch2Bank_->setSecondaryMono(monoLayout_);
+    if (monoLayout_) {
         gang_->setEnabled(false);
         gang_->setAlpha(0.38f);
         topology_->setEnabled(false);
@@ -510,6 +545,7 @@ MeshAudioProcessorEditor::MeshAudioProcessorEditor(MeshAudioProcessor& processor
             processor_.cancelLevelMatch();
             wasMeasuring_ = false;
         } else {
+            levelMatchApplyCountBefore_ = processor_.levelMatchApplyCount();
             processor_.triggerLevelMatch();
             levelMatchStartedMs_ = juce::Time::getMillisecondCounter();
             wasMeasuring_ = true;
@@ -689,13 +725,34 @@ bool MeshAudioProcessorEditor::contentFits() const {
     return true;
 }
 
+void MeshAudioProcessorEditor::setScaleFactor(float scale) {
+    const float clamped = juce::jlimit(0.75f, 2.0f, scale);
+    setSize(static_cast<int>(std::lround(static_cast<float>(closedWidth()) * clamped)),
+            static_cast<int>(std::lround(static_cast<float>(logicalHeight_) * clamped)));
+    resized();
+}
+
+void MeshAudioProcessorEditor::showScaleMenu() {
+    juce::PopupMenu menu;
+    const float presets[] = {0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
+    for (int i = 0; i < 5; ++i) {
+        const bool ticked = std::abs(scale_ - presets[i]) < 0.03f;
+        menu.addItem(i + 1, juce::String(static_cast<int>(std::lround(presets[i] * 100.0f))) + "%",
+                     true, ticked);
+    }
+    juce::Component::SafePointer<MeshAudioProcessorEditor> safeThis(this);
+    menu.showMenuAsync(juce::PopupMenu::Options(), [safeThis, presets](int choice) {
+        if ((safeThis != nullptr) && (choice >= 1) && (choice <= 5)) {
+            safeThis->setScaleFactor(presets[choice - 1]);
+        }
+    });
+}
+
 void MeshAudioProcessorEditor::setBypassedAppearance(bool bypassed) {
     const float alpha = bypassed ? 0.56f : 1.0f;
+    const float monoAlpha = monoLayout_ ? (0.38f * alpha) : alpha;
     for (auto* component :
          {static_cast<juce::Component*>(&telemetry_), static_cast<juce::Component*>(ch1Bank_.get()),
-          static_cast<juce::Component*>(ch2Bank_.get()), static_cast<juce::Component*>(gang_.get()),
-          static_cast<juce::Component*>(topology_.get()),
-          static_cast<juce::Component*>(linkKnob_.get()),
           static_cast<juce::Component*>(&sidechainPlot_),
           static_cast<juce::Component*>(hpfKnob_.get()),
           static_cast<juce::Component*>(tiltKnob_.get()), static_cast<juce::Component*>(tap_.get()),
@@ -707,6 +764,14 @@ void MeshAudioProcessorEditor::setBypassedAppearance(bool bypassed) {
           static_cast<juce::Component*>(levelMatch_.get())}) {
         if (component != nullptr) {
             component->setAlpha(alpha);
+        }
+    }
+    for (auto* component :
+         {static_cast<juce::Component*>(ch2Bank_.get()), static_cast<juce::Component*>(gang_.get()),
+          static_cast<juce::Component*>(topology_.get()),
+          static_cast<juce::Component*>(linkKnob_.get())}) {
+        if (component != nullptr) {
+            component->setAlpha(monoAlpha);
         }
     }
     for (auto* label : {&sidechainHeader_, &sidechainStatus_, &colorHeader_, &colorBadge_,
@@ -782,8 +847,10 @@ void MeshAudioProcessorEditor::timerCallback() {
     } else {
         if (wasMeasuring_) {
             wasMeasuring_ = false;
-            flashText_ = "MATCHED " + formatSignedDb(processor_.lastLevelMatchTrimDb());
-            flashUntilMs_ = now + 2500;
+            if (processor_.levelMatchApplyCount() > levelMatchApplyCountBefore_) {
+                flashText_ = "MATCHED " + formatSignedDb(processor_.lastLevelMatchTrimDb());
+                flashUntilMs_ = now + 2500;
+            }
         }
         const juce::String flash = (now < flashUntilMs_) ? flashText_ : juce::String();
         levelMatch_->setState(false, 0.0f, flash);

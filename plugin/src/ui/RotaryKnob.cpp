@@ -136,7 +136,7 @@ void RotaryKnob::paint(juce::Graphics& g) {
 
     // Track and value arcs.
     const auto track = arcPath(centreX, centreY, radius + 4.0f, kStartDegrees, kEndDegrees);
-    g.setColour(juce::Colour(0xff2a2e36));
+    g.setColour(colour(knobTrack));
     g.strokePath(track, juce::PathStrokeType(2.4f, juce::PathStrokeType::curved,
                                              juce::PathStrokeType::rounded));
 
@@ -153,7 +153,7 @@ void RotaryKnob::paint(juce::Graphics& g) {
     }
 
     // Body and cap.
-    g.setColour(juce::Colours::black.withAlpha(0.22f));
+    g.setColour(colour(knobShadow));
     g.fillEllipse(centreX - radius * 0.94f, centreY - radius * 0.94f + 1.2f, radius * 1.88f,
                   radius * 1.88f);
     g.setColour(colour(bgKnobBody));
@@ -169,7 +169,7 @@ void RotaryKnob::paint(juce::Graphics& g) {
                                      colour(bgKnobCapBottom), cap.getX(), cap.getBottom(), false);
     g.setGradientFill(capGradient);
     g.fillEllipse(cap);
-    g.setColour(juce::Colours::white.withAlpha(0.07f));
+    g.setColour(colour(knobHighlight));
     g.drawEllipse(cap, 0.9f);
 
     // Pointer.
@@ -218,7 +218,8 @@ void RotaryKnob::mouseDrag(const juce::MouseEvent& event) {
     }
     const float sensitivity = event.mods.isShiftDown() ? 520.0f : 155.0f;
     const float range = rangeMax_ - rangeMin_;
-    const float distance = static_cast<float>(event.getDistanceFromDragStartY());
+    // Screen Y grows downward in JUCE, so upward drag produces negative delta Y.
+    const float distance = -static_cast<float>(event.getDistanceFromDragStartY());
     const float next = dragStartValue_ + (distance / sensitivity) * range;
     applyValue(snap(next, event.mods.isShiftDown()));
 }

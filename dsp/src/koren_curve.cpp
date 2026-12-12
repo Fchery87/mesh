@@ -77,8 +77,12 @@ void KorenCurve::build(const TubeParams& params) noexcept {
 
     for (int index = 0; index < kTableSize; ++index) {
         const float gridVolts = kGridMinVolts + (static_cast<float>(index) * stepVolts_);
-        current_[static_cast<std::size_t>(index)] = analyticCurrent(gridVolts, params_);
-        slope_[static_cast<std::size_t>(index)] = analyticSlope(gridVolts, params_);
+        const float c = analyticCurrent(gridVolts, params_);
+        const float s = analyticSlope(gridVolts, params_);
+        current_[static_cast<std::size_t>(index)] = c;
+        slope_[static_cast<std::size_t>(index)] = s;
+        interleaved_[static_cast<std::size_t>(index) * 2u] = c;
+        interleaved_[(static_cast<std::size_t>(index) * 2u) + 1u] = stepVolts_ * s;
     }
 }
 

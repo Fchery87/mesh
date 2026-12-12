@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <atomic>
+#include <cstdint>
 #include <memory>
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -10,7 +12,7 @@
 #include "mesh_dsp/var_mu_cell.h"
 
 class MeshAudioProcessor final : public juce::AudioProcessor,
-                                 private juce::AsyncUpdater,
+                                 private juce::Timer,
                                  private juce::ValueTree::Listener,
                                  private juce::AudioProcessorValueTreeState::Listener {
 public:
@@ -28,7 +30,7 @@ public:
     const juce::String getName() const override { return "Mesh"; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
-    double getTailLengthSeconds() const override { return 0.0; }
+    double getTailLengthSeconds() const override { return 5.0; }
 
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
@@ -69,16 +71,14 @@ public:
     // metered the resulting trim is written to Output on the message thread.
     void triggerLevelMatch();
     void cancelLevelMatch();
-    [[nodiscard]] bool isLevelMatchMeasuring() const noexcept {
-        return levelMatchArmed_.load() || levelMatchReady_.load() || levelMatchArmPending_.load();
-    }
+    [[nodiscard]] bool isLevelMatchMeasuring() const noexcept { return levelMatchArmed_.load(); }
     [[nodiscard]] float lastLevelMatchTrimDb() const noexcept { return levelMatchTrimDb_.load(); }
     [[nodiscard]] int levelMatchApplyCount() const noexcept { return levelMatchApplyCount_.load(); }
     [[nodiscard]] float inputLufs() const noexcept { return inputLufsDb_.load(); }
     [[nodiscard]] float outputLufs() const noexcept { return outputLufsDb_.load(); }
 
     // 60 Hz meter bridge: per-channel block RMS before/after processing and
-    // per-channel gain reduction. Music-thread reads only.
+    // per-channel gain reduction. Message-thread reads only.
     [[nodiscard]] float inputRmsDb(int channel) const noexcept {
         return inputRmsDb_[(channel == 1) ? 1 : 0].load();
     }
@@ -95,17 +95,20 @@ public:
     void endParameterGesture(const juce::String& parameterID);
     void setParameterToDefault(const juce::String& parameterID);
 
-    // Test seam: run a pending AsyncUpdater on the calling (message) thread.
-    void flushAsyncUpdates() {
-        handleUpdateNowIfNeeded();
-        updateLatency();
-    }
+    // Test seam: drain pending message-thread updates on the calling thread.
+    void flushAsyncUpdates() { pollMessageThreadUpdates(); }
 
 private:
-    void handleAsyncUpdate() override;
+    void timerCallback() override;
+    void pollMessageThreadUpdates();
     void valueTreePropertyChanged(juce::ValueTree& tree, const juce::Identifier& property) override;
     void valueTreeRedirected(juce::ValueTree& tree) override;
     void parameterChanged(const juce::String& parameterID, float newValue) override;
+
+    [[nodiscard]] static int latencyConfigIndex(mesh_dsp::OversamplingFactor factor,
+                                                mesh_dsp::PhaseMode phase) noexcept;
+    [[nodiscard]] juce::ValueTree cleanParameterState(const juce::ValueTree& source) const;
+    void sanitizeStateTree(juce::ValueTree& tree) const;
 
     [[nodiscard]] mesh_dsp::EngineParams buildEngineParams() const;
     void applyEngineParams();
@@ -124,18 +127,21 @@ private:
     mesh_dsp::VarMuCell cell_{};
     mesh_dsp::EngineParams activeParams_{};
     std::atomic<bool> paramsDirty_{true};
+    std::atomic<bool> latencyUpdateNeeded_{false};
     std::atomic<bool> nonRealtime_{false};
+    std::atomic<bool> prepared_{false};
+    std::array<std::atomic<int>, 8> cachedLatencies_{};
     std::atomic<float> gainReductionDb_{0.0f};
     std::atomic<mesh_dsp::OversamplingFactor> activeOversampling_{mesh_dsp::OversamplingFactor::X2};
     std::atomic<mesh_dsp::PhaseMode> activePhase_{mesh_dsp::PhaseMode::MinimumPhase};
+    std::atomic<std::uint32_t> levelMatchGeneration_{0u};
+    std::uint32_t audioLevelMatchGeneration_{0u};
+    std::atomic<std::uint32_t> levelMatchReadyGen_{0u};
     std::atomic<bool> levelMatchArmed_{false};
-    std::atomic<bool> levelMatchArmPending_{false};
     std::atomic<bool> levelMatchDisarmPending_{false};
-    std::atomic<bool> levelMatchReady_{false};
-    std::atomic<bool> levelMatchApplied_{false};
+    std::atomic<bool> levelMatchValid_{false};
     std::atomic<float> levelMatchTrimDb_{0.0f};
     std::atomic<int> levelMatchApplyCount_{0};
-    float levelMatchBaseOutputDb_[2] = {0.0f, 0.0f};
     std::atomic<float> inputLufsDb_{-120.0f};
     std::atomic<float> outputLufsDb_{-120.0f};
     std::atomic<float> inputRmsDb_[2]{{-120.0f}, {-120.0f}};
@@ -143,11 +149,12 @@ private:
     std::atomic<float> channelGrDb_[2]{{0.0f}, {0.0f}};
     double sampleRate_ = 48000.0;
     int blockSize_ = 512;
-    bool prepared_ = false;
     bool meteringActive_ = false;
     juce::ValueTree slotA_{};
     juce::ValueTree slotB_{};
     bool activeSlotB_ = false;
+    juce::String activeGesturePrimary_{};
+    juce::String activeGestureCompanion_{};
 
     struct Vst3Extensions;
     std::unique_ptr<Vst3Extensions> vst3Extensions_;

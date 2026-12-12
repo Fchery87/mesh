@@ -5,16 +5,50 @@
 
 namespace mesh_dsp {
 namespace {
+constexpr double kPi = 3.14159265358979323846;
 constexpr double kWindowSeconds = 3.0;
 constexpr double kLoudnessOffset = -0.691;
 } // namespace
 
 void LoudnessMeter::prepare(double sampleRate) noexcept {
     sampleRate_ = (sampleRate > 0.0) ? sampleRate : 48000.0;
-    // BS.1770 K-weighting at 48 kHz.
-    shelf_ = {1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241,
-              0.73248077421585, {0.0, 0.0},        {0.0, 0.0}};
-    highPass_ = {1.0, -2.0, 1.0, -1.99004745483398, 0.99007225036621, {0.0, 0.0}, {0.0, 0.0}};
+
+    // ITU-R BS.1770-4 K-weighting analog prototypes via bilinear transform so
+    // the weighting curves remain accurate from 44.1 kHz to 192 kHz.
+    {
+        constexpr double kShelfFreq = 1681.974450955533;
+        constexpr double kShelfGainDb = 3.999843853973347;
+        constexpr double kShelfQ = 0.7071752369554196;
+        const double k = std::tan((kPi * kShelfFreq) / sampleRate_);
+        const double vh = std::pow(10.0, kShelfGainDb / 20.0);
+        const double vb = std::pow(vh, 0.4996667741545416);
+        const double a0 = 1.0 + (k / kShelfQ) + (k * k);
+        shelf_ = {
+            (vh + (vb * k / kShelfQ) + (k * k)) / a0,
+            (2.0 * ((k * k) - vh)) / a0,
+            (vh - (vb * k / kShelfQ) + (k * k)) / a0,
+            (2.0 * ((k * k) - 1.0)) / a0,
+            (1.0 - (k / kShelfQ) + (k * k)) / a0,
+            {0.0, 0.0},
+            {0.0, 0.0},
+        };
+    }
+    {
+        constexpr double kHpfFreq = 38.13547087602444;
+        constexpr double kHpfQ = 0.5003270373238773;
+        const double k = std::tan((kPi * kHpfFreq) / sampleRate_);
+        const double a0 = 1.0 + (k / kHpfQ) + (k * k);
+        highPass_ = {
+            1.0 / a0,
+            -2.0 / a0,
+            1.0 / a0,
+            (2.0 * ((k * k) - 1.0)) / a0,
+            (1.0 - (k / kHpfQ) + (k * k)) / a0,
+            {0.0, 0.0},
+            {0.0, 0.0},
+        };
+    }
+
     coefficient_ = 1.0 - std::exp(-1.0 / (kWindowSeconds * sampleRate_));
     reset();
     prepared_ = true;

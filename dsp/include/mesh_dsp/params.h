@@ -60,8 +60,10 @@ inline constexpr float kOutputMinDb = -18.0f;
 inline constexpr float kOutputMaxDb = 18.0f;
 inline constexpr float kCalibrationMinDbfs = -24.0f;
 inline constexpr float kCalibrationMaxDbfs = -10.0f;
+inline constexpr float kSidechainHpfMinHz = 20.0f;
 inline constexpr float kSidechainHpfMaxHz = 400.0f;
 inline constexpr float kSidechainTiltMaxDb = 6.0f;
+inline constexpr std::int32_t kUnitSeedMax = 9999;
 
 struct ChannelParams {
     float inputDb = 0.0f;
@@ -88,7 +90,6 @@ struct GlobalParams {
     bool autoGain = false;
     bool trueBypass = false;
     bool delta = false;
-    bool controlGang = true;
     // Measurement/voicing seam: false bypasses the transformer/output tone
     // chain while leaving the cell's own THD/Color curve active.
     bool toneChain = true;
@@ -96,10 +97,8 @@ struct GlobalParams {
 
 // Non-automatable configuration that rides in the plugin state blob.
 struct EngineConfig {
-    bool calibrationLocked = true;
     std::int32_t unitSeed = 0;
     OversamplingFactor liveOversampling = OversamplingFactor::X2;
-    OversamplingFactor renderOversampling = OversamplingFactor::X4;
     PhaseMode phaseMode = PhaseMode::MinimumPhase;
     // Phase 0 experiment seam: 1st-order ADAA on the tube output stage.
     bool outputAdaa = false;

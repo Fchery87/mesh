@@ -3,6 +3,9 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 namespace mesh_ids {
+inline constexpr const char* kStateType = "MeshState";
+inline constexpr int kStateVersion = 1;
+
 inline constexpr const char* chInput[2] = {"ch1_input", "ch2_input"};
 inline constexpr const char* chThreshold[2] = {"ch1_threshold", "ch2_threshold"};
 inline constexpr const char* chBias[2] = {"ch1_bias", "ch2_bias"};

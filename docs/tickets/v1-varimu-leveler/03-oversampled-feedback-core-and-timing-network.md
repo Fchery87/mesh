@@ -1,5 +1,6 @@
 # 03: Implement oversampled feedback core, 10 time-constant RC network, and state-decay gating
 
+Status: done
 Spec: [v1-varimu-leveler.md](../../specs/v1-varimu-leveler.md#1-variable-mu-compression-ballistics-and-tube-character)
 Blocked by: 02
 Size: medium
@@ -26,7 +27,7 @@ Add the dynamic feedback control loop, sidechain amplifier/rectifier, 1- and 2-c
 - Test seam: `mesh_dsp_tests` + `mesh_render` + `tools/analysis/analyze.py`.
 - Reference: Peter Raffensperger's DAFx-12 Fairchild 670 paper for 2-capacitor program-dependent coupling behavior.
 
-## Progress (2026-12-06, in progress)
+## Progress (2026-12-06, completed; 4x/8x attack calibration & double OnePole closed in Ticket 10)
 
 - `dsp/include/mesh_dsp/timing_network.h` + `dsp/src/timing_network.cpp`: all 10 Time Constant positions, bilinear one-pole, program-dependent release with a second (history) capacitor. Unit tests: fixed table within 10%, VAR endpoints within 10%, PDR at least 2x after a 2 s burst on RC5/RC6, timing invariant across 44.1-192 kHz, monotonic decay to rest, reset, non-finite targets.
 - `VarMuCell` now closes the loop: full-wave peak follower on the output (feedback tap), threshold mapping, a precomputed GR->control-voltage table, and the timing network driving the control voltage per sample. `setControlVoltage` switches to the external static seam; internal control is the default.

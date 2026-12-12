@@ -16,10 +16,9 @@ constexpr double kPi = 3.14159265358979323846;
 mesh_dsp::EngineParams benchParams() {
     mesh_dsp::EngineParams params;
     params.global.calibrationDbfs = -18.0f;
-    // The spec's CPU workload is the linear operating point (Color 0), where
-    // the ballistics and parallel criteria are defined. Color 100% adds the
-    // optional transformer/output coloration; that cost is measured separately.
-    params.global.thdColor = 0.0f;
+    // Spec §4 CPU budget: full default analog chain (THD/Color = 100%) at
+    // 48 kHz, 2x Min-Phase, 100% Mix, steady GR.
+    params.global.thdColor = 1.0f;
     params.global.mix = 1.0f;
     params.config.liveOversampling = mesh_dsp::OversamplingFactor::X2;
     params.config.phaseMode = mesh_dsp::PhaseMode::MinimumPhase;
@@ -159,7 +158,7 @@ TEST_CASE("Release CPU budget: 10 s stereo 48 kHz 2x Min-Phase at <= 1% real tim
 #endif
 }
 
-TEST_CASE("Full analog chain CPU is measured at Color 100%") {
+TEST_CASE("Linear operating point CPU is measured at Color 0%") {
     constexpr int rate = 48000;
     constexpr int blockSize = 512;
     constexpr double audioSeconds = 2.0;
@@ -173,7 +172,7 @@ TEST_CASE("Full analog chain CPU is measured at Color 100%") {
     }
 
     mesh_dsp::EngineParams params = benchParams();
-    params.global.thdColor = 1.0f;
+    params.global.thdColor = 0.0f;
     mesh_dsp::VarMuCell cell;
     mesh_dsp::MeshEngine engine;
     engine.prepare(rate, blockSize);
@@ -201,8 +200,8 @@ TEST_CASE("Full analog chain CPU is measured at Color 100%") {
             std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
     }
     const double percentOfRealTime = (medianSeconds(seconds) / audioSeconds) * 100.0;
-    INFO("Color 100% chain: " << percentOfRealTime << "% real time");
+    INFO("Color 0% linear chain: " << percentOfRealTime << "% real time");
 #if defined(NDEBUG)
-    REQUIRE(percentOfRealTime < 2.5); // regression guard; core budget is the 1% gate
+    REQUIRE(percentOfRealTime <= 1.0);
 #endif
 }

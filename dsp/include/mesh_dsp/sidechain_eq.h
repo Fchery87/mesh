@@ -20,6 +20,10 @@ public:
     [[nodiscard]] bool highPassActive() const noexcept { return highPassActive_; }
     [[nodiscard]] bool tiltActive() const noexcept { return tiltActive_; }
 
+    // Pure magnitude response (dB) matching the DSP TPT HPF + 1 kHz crossover tilt.
+    [[nodiscard]] static float magnitudeDb(float freqHz, float hpfHz, float tiltDb,
+                                           double sampleRate = 48000.0) noexcept;
+
 private:
     double sampleRate_ = 48000.0;
     bool highPassActive_ = false;

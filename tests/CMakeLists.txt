@@ -31,6 +31,7 @@ add_executable(mesh_dsp_tests
     dsp/routing_and_sidechain_tests.cpp
     dsp/tone_chain_tests.cpp
     dsp/oversampler_tests.cpp
+    dsp/ticket10_regression_tests.cpp
 )
 target_link_libraries(mesh_dsp_tests PRIVATE mesh_dsp mesh_render_core mesh_doctest)
 

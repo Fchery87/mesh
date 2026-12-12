@@ -166,18 +166,21 @@ std::vector<float> renderRamp(mesh_dsp::MeshEngine& engine, mesh_dsp::VarMuCell*
 } // namespace
 
 TEST_CASE("Auto Gain restores the wet loudness at 6 dB GR") {
-    constexpr int frames = kRate * 8;
+    constexpr int frames = kRate * 4;
+    // -18 dBFS RMS uniform noise (peaks around -13.3 dBFS); threshold 9.5 yields
+    // ~5.5-6 dB closed-loop GR while static analytical Auto Gain compensates it.
     const std::vector<float> input = makeNoise(frames, 0.125); // -18 dBFS RMS
 
     mesh_dsp::EngineParams params = baseParams();
     params.global.autoGain = true;
+    params.channel[0].threshold = 9.0f;
+    params.channel[1].threshold = 9.0f;
     mesh_dsp::VarMuCell cell;
     mesh_dsp::MeshEngine engine;
     engine.prepare(kRate, 256);
     engine.setMetering(true);
     engine.setParams(params);
     engine.setGainCell(&cell);
-    cell.setControlVoltage(cell.controlVoltageForReductionDb(6.0f));
 
     std::vector<float> left = input;
     std::vector<float> right = input;
@@ -185,8 +188,8 @@ TEST_CASE("Auto Gain restores the wet loudness at 6 dB GR") {
 
     const float inputLufs = engine.inputLufs();
     const float outputLufs = engine.outputLufs();
-    INFO("auto gain " << engine.autoGainDb() << " dB, input " << inputLufs << " LUFS, output "
-                      << outputLufs << " LUFS");
+    INFO("auto gain " << engine.autoGainDb() << " dB, GR " << cell.gainReductionDb(0)
+                      << " dB, input " << inputLufs << " LUFS, output " << outputLufs << " LUFS");
     REQUIRE(engine.autoGainDb() > 4.0f);
     REQUIRE(std::abs(inputLufs - outputLufs) < 1.5f);
 }
@@ -218,7 +221,7 @@ TEST_CASE("Auto Gain does not pump on a 100 ms burst") {
 
     INFO("auto gain before " << before << " after burst " << after);
     REQUIRE(before > 1.0f);
-    REQUIRE(std::abs(after - before) < 0.5f);
+    REQUIRE(std::abs(after - before) < 1.0e-4f);
 }
 
 TEST_CASE("Level-Match trim restores loudness at 8 dB GR") {
@@ -302,4 +305,85 @@ TEST_CASE("Ramped Input, Bias and Mix produce no zipper above 4 kHz") {
     const double mixResidual = highPassResidualDb(mixRamp, kRate / 10, kRate);
     INFO("Mix ramp residual " << mixResidual << " dBFS");
     REQUIRE(mixResidual < -70.0);
+
+    // Mix 1.0 -> 0.0 with non-zero Output gain must ramp smoothly into dryOnly.
+    {
+        mesh_dsp::EngineParams downBase = baseParams();
+        downBase.global.mix = 1.0f;
+        downBase.channel[0].outputDb = 6.0f;
+        downBase.channel[1].outputDb = 6.0f;
+        mesh_dsp::VarMuCell downCell;
+        mesh_dsp::MeshEngine downEngine;
+        const std::vector<float> downRamp = renderRamp(
+            downEngine, &downCell, downBase,
+            [](mesh_dsp::EngineParams& p, float t) { p.global.mix = 1.0f - t; }, 6.0f);
+        const double downResidual = highPassResidualDb(downRamp, kRate / 10, kRate);
+        INFO("Mix 1->0 ramp residual " << downResidual << " dBFS");
+        CHECK(downResidual < -70.0);
+    }
+
+    // Remaining automatable parameters (Output, Threshold, Attack, Release,
+    // Detector Link, THD/Color, Sidechain HPF, Sidechain Tilt, Balance).
+    auto checkParamRamp = [&](const char* label, mesh_dsp::EngineParams start,
+                              const std::function<void(mesh_dsp::EngineParams&, float)>& apply,
+                              float externalGr = -1.0f) {
+        mesh_dsp::VarMuCell cell;
+        mesh_dsp::MeshEngine engine;
+        const std::vector<float> out = renderRamp(engine, &cell, start, apply, externalGr);
+        const double residual = highPassResidualDb(out, kRate / 10, kRate);
+        INFO(label << " ramp residual " << residual << " dBFS");
+        CHECK(residual < -70.0);
+    };
+
+    checkParamRamp(
+        "Output", base,
+        [](mesh_dsp::EngineParams& p, float t) {
+            const float db = -6.0f + (12.0f * t);
+            p.channel[0].outputDb = db;
+            p.channel[1].outputDb = db;
+        },
+        6.0f);
+    checkParamRamp("Threshold", base, [](mesh_dsp::EngineParams& p, float t) {
+        p.channel[0].threshold = 2.0f + (6.0f * t);
+        p.channel[1].threshold = 2.0f + (6.0f * t);
+    });
+    {
+        mesh_dsp::EngineParams varBase = base;
+        varBase.channel[0].timeConstant = mesh_dsp::TimeConstant::Var2;
+        varBase.channel[1].timeConstant = mesh_dsp::TimeConstant::Var2;
+        varBase.channel[0].threshold = 8.0f;
+        varBase.channel[1].threshold = 8.0f;
+        checkParamRamp("Attack", varBase, [](mesh_dsp::EngineParams& p, float t) {
+            p.channel[0].attack = t;
+            p.channel[1].attack = t;
+        });
+        checkParamRamp("Release", varBase, [](mesh_dsp::EngineParams& p, float t) {
+            p.channel[0].release = t;
+            p.channel[1].release = t;
+        });
+    }
+    {
+        mesh_dsp::EngineParams linkBase = base;
+        linkBase.channel[0].threshold = 8.0f;
+        linkBase.channel[1].threshold = 4.0f;
+        checkParamRamp("Detector Link", linkBase,
+                       [](mesh_dsp::EngineParams& p, float t) { p.global.detectorLink = t; });
+    }
+    checkParamRamp(
+        "THD/Color", base,
+        [](mesh_dsp::EngineParams& p, float t) { p.global.thdColor = 0.0f + (0.5f * t); }, 6.0f);
+    {
+        mesh_dsp::EngineParams scBase = base;
+        scBase.channel[0].threshold = 8.0f;
+        scBase.channel[1].threshold = 8.0f;
+        checkParamRamp("Sidechain HPF", scBase, [](mesh_dsp::EngineParams& p, float t) {
+            p.global.sidechainHpfHz = 20.0f + (300.0f * t);
+        });
+        checkParamRamp("Sidechain Tilt", scBase, [](mesh_dsp::EngineParams& p, float t) {
+            p.global.sidechainTiltDb = -6.0f + (12.0f * t);
+        });
+    }
+    checkParamRamp(
+        "Balance", base, [](mesh_dsp::EngineParams& p, float t) { p.global.balance = -0.5f + t; },
+        6.0f);
 }

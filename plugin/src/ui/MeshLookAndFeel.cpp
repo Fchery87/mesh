@@ -102,10 +102,11 @@ void MeshLookAndFeel::drawLinearSlider(juce::Graphics& g, int x, int y, int widt
     g.setColour(colour(bgSegmentTrack));
     g.fillRoundedRectangle(left, centreY - trackHeight * 0.5f, right - left, trackHeight, 2.0f);
 
-    const float zero = left + (right - left) * 0.5f;
+    const bool bipolar = (slider.getMinimum() < 0.0) && (slider.getMaximum() > 0.0);
+    const float anchor = bipolar ? (left + (right - left) * 0.5f) : left;
     g.setColour(colour(accentBrassFill));
-    g.fillRoundedRectangle(std::min(zero, sliderPos), centreY - trackHeight * 0.5f,
-                           std::fabs(sliderPos - zero), trackHeight, 2.0f);
+    g.fillRoundedRectangle(std::min(anchor, sliderPos), centreY - trackHeight * 0.5f,
+                           std::fabs(sliderPos - anchor), trackHeight, 2.0f);
 
     const juce::Rectangle<float> thumb(sliderPos - 5.0f, centreY - 5.0f, 10.0f, 10.0f);
     g.setColour(colour(inkBright));

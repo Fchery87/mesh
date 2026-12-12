@@ -86,4 +86,47 @@ bool SidechainEq::isAtRest() const noexcept {
     return true;
 }
 
+float SidechainEq::magnitudeDb(float freqHz, float hpfHz, float tiltDb,
+                               double sampleRate) noexcept {
+    const double fs = (sampleRate > 0.0) ? sampleRate : 48000.0;
+    const double f = std::clamp(static_cast<double>(freqHz), 1.0, 0.49 * fs);
+    double gainDb = 0.0;
+
+    if (hpfHz >= 20.0f) {
+        const double wc =
+            std::tan(std::clamp(kPi * static_cast<double>(hpfHz) / fs, 0.0, 0.49 * kPi));
+        const double w = std::tan(kPi * f / fs);
+        const double r = (wc > 0.0) ? (w / wc) : 1.0e6;
+        const double r2 = r * r;
+        const double r4 = r2 * r2;
+        // 2nd-order Butterworth TPT HPF magnitude squared: r^4 / (1 + r^4).
+        const double mag2 = r4 / (1.0 + r4);
+        gainDb += 10.0 * std::log10(std::max(mag2, 1.0e-12));
+    }
+
+    const float tilt = std::clamp(tiltDb, -6.0f, 6.0f);
+    if (std::fabs(tilt) > 1.0e-6f) {
+        // Exact discrete response of tiltLow += c * (x - tiltLow),
+        // H_lp(z) = c / (1 - (1 - c) z^-1), H_out = lowGain * H_lp + highGain * (1 - H_lp).
+        const double c = 1.0 - std::exp((-2.0 * kPi * 1000.0) / fs);
+        const double a = 1.0 - c;
+        const double omega = (2.0 * kPi * f) / fs;
+        const double cosW = std::cos(omega);
+        const double sinW = std::sin(omega);
+        const double denomRe = 1.0 - (a * cosW);
+        const double denomIm = a * sinW;
+        const double denomMag2 = (denomRe * denomRe) + (denomIm * denomIm);
+        const double lpRe = (c * denomRe) / denomMag2;
+        const double lpIm = (-c * denomIm) / denomMag2;
+        const double lowGain = std::pow(10.0, -static_cast<double>(tilt) / 20.0);
+        const double highGain = std::pow(10.0, static_cast<double>(tilt) / 20.0);
+        const double outRe = (lowGain * lpRe) + (highGain * (1.0 - lpRe));
+        const double outIm = (lowGain - highGain) * lpIm;
+        const double mag2 = (outRe * outRe) + (outIm * outIm);
+        gainDb += 10.0 * std::log10(std::max(mag2, 1.0e-12));
+    }
+
+    return static_cast<float>(gainDb);
+}
+
 } // namespace mesh_dsp

@@ -1,5 +1,6 @@
 # 07: Scaffold JUCE 9 VST3 and Standalone shell, static parameter schema, state, presets, and mesh_plugin_tests
 
+Status: done
 Spec: [v1-varimu-leveler.md](../../specs/v1-varimu-leveler.md#5-studio-ui-metering-presets-and-state-persistence)
 Blocked by: 01
 Size: medium
