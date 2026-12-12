@@ -128,8 +128,9 @@ bool readWav(const std::string& path, AudioBuffer& out, std::string& error) {
         return fail(error, "'" + path + "' has " + std::to_string(channels) +
                                " channels; Mesh accepts mono or stereo");
     }
-    if (sampleRate == 0) {
-        return fail(error, "'" + path + "' declares a zero sample rate");
+    if ((sampleRate < 8000u) || (sampleRate > 384000u)) {
+        return fail(error, "'" + path + "' sample rate " + std::to_string(sampleRate) +
+                               " Hz is outside [8000, 384000]");
     }
     if (dataBytes > kMaxAudioBytes) {
         return fail(error, "'" + path + "' is larger than the 512 MiB safety limit");
@@ -155,6 +156,11 @@ bool readWav(const std::string& path, AudioBuffer& out, std::string& error) {
     const std::uint32_t frames = dataBytes / static_cast<std::uint32_t>(frameBytes);
     if (frames == 0) {
         return fail(error, "'" + path + "' contains no audio frames");
+    }
+    const std::uint64_t decodedBytes =
+        static_cast<std::uint64_t>(frames) * static_cast<std::uint64_t>(channels) * sizeof(float);
+    if (decodedBytes > kMaxAudioBytes) {
+        return fail(error, "'" + path + "' decoded float buffer exceeds the 512 MiB safety limit");
     }
 
     out.sampleRate = static_cast<int>(sampleRate);
@@ -184,8 +190,8 @@ bool writeWav(const std::string& path, const AudioBuffer& in, std::string& error
     if (in.channels < 1 || in.channels > 2) {
         return fail(error, "cannot write WAV: channel count must be 1 or 2");
     }
-    if (in.sampleRate <= 0) {
-        return fail(error, "cannot write WAV: sample rate must be positive");
+    if ((in.sampleRate < 8000) || (in.sampleRate > 384000)) {
+        return fail(error, "cannot write WAV: sample rate must be in [8000, 384000]");
     }
     if (in.frames() <= 0) {
         return fail(error, "cannot write WAV: no audio frames");
@@ -206,8 +212,10 @@ bool writeWav(const std::string& path, const AudioBuffer& in, std::string& error
     appendU32(header, 16);
     appendU16(header, kFormatFloat);
     appendU16(header, static_cast<std::uint16_t>(in.channels));
+    const std::uint64_t byteRate =
+        static_cast<std::uint64_t>(in.sampleRate) * static_cast<std::uint64_t>(in.channels) * 4u;
     appendU32(header, static_cast<std::uint32_t>(in.sampleRate));
-    appendU32(header, static_cast<std::uint32_t>(in.sampleRate * in.channels * 4));
+    appendU32(header, static_cast<std::uint32_t>(byteRate));
     appendU16(header, static_cast<std::uint16_t>(in.channels * 4));
     appendU16(header, 32);
     appendTag(header, "data");

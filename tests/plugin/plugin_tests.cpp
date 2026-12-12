@@ -1090,3 +1090,123 @@ TEST_CASE("Ticket 11: Level-Match on silence does not apply a false match") {
     CHECK(processor.levelMatchApplyCount() == before);
     CHECK_FALSE(processor.isLevelMatchMeasuring());
 }
+
+TEST_CASE("Ticket 13: Factory preset load preserves Drawer quality and monitoring state") {
+    MeshAudioProcessor processor;
+    setValue(processor, mesh_ids::chInput[0], -6.0f);
+    setValue(processor, mesh_ids::liveOversampling, 3.0f);   // 8x
+    setValue(processor, mesh_ids::renderOversampling, 1.0f); // 2x
+    setValue(processor, mesh_ids::phaseMode, 1.0f);          // Linear-Phase
+    setValue(processor, mesh_ids::bypass, 1.0f);
+    setValue(processor, mesh_ids::delta, 1.0f);
+
+    REQUIRE(processor.loadPresetState(mesh::presets::create("Mix Bus Glue")));
+    CHECK(rawValue(processor, mesh_ids::chInput[0]) == doctest::Approx(3.0f));
+    CHECK(rawValue(processor, mesh_ids::chThreshold[0]) == doctest::Approx(4.9f));
+    CHECK(rawValue(processor, mesh_ids::liveOversampling) == doctest::Approx(3.0f));
+    CHECK(rawValue(processor, mesh_ids::renderOversampling) == doctest::Approx(1.0f));
+    CHECK(rawValue(processor, mesh_ids::phaseMode) == doctest::Approx(1.0f));
+    CHECK(rawValue(processor, mesh_ids::bypass) == doctest::Approx(1.0f));
+    CHECK(rawValue(processor, mesh_ids::delta) == doctest::Approx(1.0f));
+
+    // A single Undo reverts the preset load back to prior channel settings
+    // while keeping preserved Drawer/monitoring settings untouched.
+    REQUIRE(processor.undoManager().undo());
+    CHECK(rawValue(processor, mesh_ids::chInput[0]) == doctest::Approx(-6.0f));
+    CHECK(rawValue(processor, mesh_ids::chThreshold[0]) == doctest::Approx(0.0f));
+    CHECK(rawValue(processor, mesh_ids::liveOversampling) == doctest::Approx(3.0f));
+    CHECK(rawValue(processor, mesh_ids::bypass) == doctest::Approx(1.0f));
+    CHECK(rawValue(processor, mesh_ids::delta) == doctest::Approx(1.0f));
+}
+
+TEST_CASE("Ticket 13: copyAtoB copies active slot into inactive slot in both directions") {
+    MeshAudioProcessor processor;
+    REQUIRE_FALSE(processor.isSlotBActive());
+
+    setValue(processor, mesh_ids::chInput[0], 6.0f);
+    processor.copyAtoB(); // A -> B
+    setValue(processor, mesh_ids::chInput[0], -3.0f);
+
+    processor.toggleAB(); // Switch to B
+    REQUIRE(processor.isSlotBActive());
+    REQUIRE(rawValue(processor, mesh_ids::chInput[0]) == doctest::Approx(6.0f));
+
+    setValue(processor, mesh_ids::chInput[0], 11.0f);
+    processor.copyAtoB();                             // B -> A while B is active
+    setValue(processor, mesh_ids::chInput[0], 14.0f); // Mutate B after copy
+
+    processor.toggleAB(); // Switch back to A; must hold the independent 11.0f copy
+    REQUIRE_FALSE(processor.isSlotBActive());
+    CHECK(rawValue(processor, mesh_ids::chInput[0]) == doctest::Approx(11.0f));
+}
+
+TEST_CASE("Ticket 13: Editor child UI strings contain no forbidden trademarks and paint in M/S and "
+          "Mono") {
+    const juce::StringArray banned{"cockos-effects", "Fairchild", "UnFairchild", "Teletronix",
+                                   "LA-2A"};
+    MeshAudioProcessor processor;
+    processor.prepareToPlay(48000.0, 512);
+    std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());
+    REQUIRE(editor != nullptr);
+    auto* meshEditor = dynamic_cast<MeshAudioProcessorEditor*>(editor.get());
+    REQUIRE(meshEditor != nullptr);
+    meshEditor->setDrawerOpen(true);
+
+    int inspectedStrings = 0;
+    const auto checkText = [&](const juce::String& text) {
+        if (text.isEmpty()) {
+            return;
+        }
+        ++inspectedStrings;
+        for (const auto& forbidden : banned) {
+            INFO("UI text='" << text.toStdString() << "' vs '" << forbidden.toStdString() << "'");
+            REQUIRE_FALSE(text.containsIgnoreCase(forbidden));
+        }
+    };
+
+    const auto walk = [&](auto&& self, juce::Component* component) -> void {
+        if (component == nullptr) {
+            return;
+        }
+        checkText(component->getName());
+        if (const auto* label = dynamic_cast<juce::Label*>(component)) {
+            checkText(label->getText());
+        }
+        if (const auto* button = dynamic_cast<juce::Button*>(component)) {
+            checkText(button->getButtonText());
+        }
+        if (const auto* combo = dynamic_cast<juce::ComboBox*>(component)) {
+            checkText(combo->getText());
+            for (int i = 0; i < combo->getNumItems(); ++i) {
+                checkText(combo->getItemText(i));
+            }
+        }
+        if (auto* tooltip = dynamic_cast<juce::TooltipClient*>(component)) {
+            checkText(tooltip->getTooltip());
+        }
+        for (int i = 0; i < component->getNumChildComponents(); ++i) {
+            self(self, component->getChildComponent(i));
+        }
+    };
+    walk(walk, editor.get());
+    CHECK(inspectedStrings > 20);
+
+    // Paint in M/S mode and in Mono layout to exercise TelemetryPanel M/S and Mono branches.
+    setValue(processor, mesh_ids::topology, 1.0f);
+    meshEditor->timerCallback();
+    CHECK(editor->createComponentSnapshot(editor->getLocalBounds()).isValid());
+
+    MeshAudioProcessor monoProcessor;
+    juce::AudioProcessor::BusesLayout mono;
+    mono.inputBuses.add(juce::AudioChannelSet::mono());
+    mono.inputBuses.add(juce::AudioChannelSet::disabled());
+    mono.outputBuses.add(juce::AudioChannelSet::mono());
+    REQUIRE(monoProcessor.setBusesLayout(mono));
+    monoProcessor.prepareToPlay(48000.0, 512);
+    std::unique_ptr<juce::AudioProcessorEditor> monoEditor(monoProcessor.createEditor());
+    REQUIRE(monoEditor != nullptr);
+    auto* monoMeshEditor = dynamic_cast<MeshAudioProcessorEditor*>(monoEditor.get());
+    REQUIRE(monoMeshEditor != nullptr);
+    monoMeshEditor->timerCallback();
+    CHECK(monoEditor->createComponentSnapshot(monoEditor->getLocalBounds()).isValid());
+}

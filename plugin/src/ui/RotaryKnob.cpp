@@ -50,7 +50,7 @@ RotaryKnob::RotaryKnob(MeshAudioProcessor& processor, KnobStyle style)
     editor_.setJustification(juce::Justification::centred);
     editor_.setSelectAllWhenFocused(true);
     if (choice_ == nullptr) {
-        editor_.setInputRestrictions(12, "0123456789.+- ");
+        editor_.setInputRestrictions(16, "0123456789.+- dDbBhHzZ%");
     }
     editor_.onReturnKey = [this] { commitEditor(); };
     editor_.onEscapeKey = [this] { closeEditor(); };

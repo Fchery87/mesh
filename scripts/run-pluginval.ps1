@@ -1,30 +1,97 @@
 param(
     [ValidateSet('debug', 'release', 'Debug', 'Release')]
     [string]$Configuration = 'release',
+    [ValidateRange(1, 10)]
     [int]$Strictness = 10,
     [string]$PluginPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
 
+function Get-FileSha256([string]$Path) {
+    $stream = [System.IO.File]::OpenRead($Path)
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $hash = $sha256.ComputeHash($stream)
+        return ([System.BitConverter]::ToString($hash) -replace '-', '')
+    } finally {
+        $sha256.Dispose()
+        $stream.Dispose()
+    }
+}
+
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $version = '1.0.4'
-$expectedSha256 = 'C08E61CE3B96DB41636F8EC7E76F4C7E2C13EBDAC7FA1B5A1F52B4F32EC715AB'
+$expectedZipSha256 = 'C08E61CE3B96DB41636F8EC7E76F4C7E2C13EBDAC7FA1B5A1F52B4F32EC715AB'
+$expectedExeSha256 = 'F4AC5C31C5544A434F73E686B816861D92C22AE849D69AD693681CBC9522FCD8'
 $toolsDir = Join-Path $repoRoot 'build\tools'
 $archive = Join-Path $toolsDir "pluginval_v$version`_Windows.zip"
 $installDir = Join-Path $toolsDir "pluginval-$version"
 $pluginval = Join-Path $installDir 'pluginval.exe'
 
-if (-not (Test-Path $pluginval)) {
-    New-Item -ItemType Directory -Force $toolsDir | Out-Null
-    Write-Host "Downloading pluginval v$version from the official Tracktion release..."
-    Invoke-WebRequest -Uri "https://github.com/Tracktion/pluginval/releases/download/v$version/pluginval_Windows.zip" -OutFile $archive
-    $actualSha256 = (Get-FileHash $archive -Algorithm SHA256).Hash
-    if ($actualSha256 -ne $expectedSha256) {
-        Remove-Item $archive -Force
-        throw "pluginval SHA-256 mismatch: expected $expectedSha256, got $actualSha256"
+$needsInstall = $true
+if (Test-Path $pluginval -PathType Leaf) {
+    $cachedExeSha256 = Get-FileSha256 $pluginval
+    if ($cachedExeSha256 -eq $expectedExeSha256) {
+        $needsInstall = $false
+    } else {
+        Write-Warning "Cached pluginval.exe SHA-256 mismatch ($cachedExeSha256); re-installing."
     }
-    Expand-Archive -Path $archive -DestinationPath $installDir -Force
+}
+
+if ($needsInstall) {
+    New-Item -ItemType Directory -Force $toolsDir | Out-Null
+    $needDownload = $true
+    if (Test-Path $archive -PathType Leaf) {
+        if ((Get-FileSha256 $archive) -eq $expectedZipSha256) {
+            $needDownload = $false
+        } else {
+            Remove-Item $archive -Force
+        }
+    }
+    if ($needDownload) {
+        Write-Host "Downloading pluginval v$version from the official Tracktion release..."
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $tempArchive = Join-Path $toolsDir ("pluginval_v$version`_download-" + [System.Guid]::NewGuid().ToString('N') + '.zip')
+        try {
+            Invoke-WebRequest -UseBasicParsing `
+                -Uri "https://github.com/Tracktion/pluginval/releases/download/v$version/pluginval_Windows.zip" `
+                -OutFile $tempArchive
+            $actualZipSha256 = Get-FileSha256 $tempArchive
+            if ($actualZipSha256 -ne $expectedZipSha256) {
+                throw "pluginval archive SHA-256 mismatch: expected $expectedZipSha256, got $actualZipSha256"
+            }
+            if (Test-Path $archive) {
+                Remove-Item $archive -Recurse -Force
+            }
+            Move-Item $tempArchive $archive
+        } finally {
+            if (Test-Path $tempArchive) {
+                Remove-Item $tempArchive -Force
+            }
+        }
+    }
+
+    $stagingDir = Join-Path $toolsDir ("pluginval-$version-staging-" + [System.Guid]::NewGuid().ToString('N'))
+    try {
+        Expand-Archive -Path $archive -DestinationPath $stagingDir -Force
+        $stagedExe = Join-Path $stagingDir 'pluginval.exe'
+        if (-not (Test-Path $stagedExe -PathType Leaf)) {
+            throw "pluginval.exe missing after archive extraction"
+        }
+        $actualExeSha256 = Get-FileSha256 $stagedExe
+        if ($actualExeSha256 -ne $expectedExeSha256) {
+            throw "pluginval.exe SHA-256 mismatch: expected $expectedExeSha256, got $actualExeSha256"
+        }
+        if (Test-Path $installDir) {
+            Remove-Item $installDir -Recurse -Force
+        }
+        Move-Item $stagingDir $installDir
+    } finally {
+        if (Test-Path $stagingDir) {
+            Remove-Item $stagingDir -Recurse -Force
+        }
+    }
 }
 
 if (-not $PluginPath) {

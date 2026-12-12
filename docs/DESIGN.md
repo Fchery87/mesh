@@ -230,7 +230,7 @@ Extend `MeshAudioProcessor` with a small lock-free snapshot of `std::atomic<floa
 - `grDb_[2]` (per-channel instantaneous block max GR in dB; `gainReductionDb_` continues to publish `max(Ch1, Ch2)` for `PreSonus::IGainReductionInfo`)
 - `inLufsDb_`, `outLufsDb_` (already present on `MeshAudioProcessor`)
 
-The editor runs a `juce::Timer` at `60 Hz` (`startTimerHz(60)`). Each tick reads the atomics once, updates the UI-owned `180`-sample circular GR history buffer (`std::array<float, 180>` per channel), updates peak hold decay, and calls `repaint()` on the `TelemetryHeader` component only. Static controls repaint only when a parameter value changes.
+The editor runs a `juce::Timer` at `60 Hz` (`startTimerHz(60)`). Each tick reads the atomics once, updates the UI-owned `180`-sample circular GR history buffer (`std::array<float, 180>` per channel), updates peak hold decay, and calls `repaint()` on the `TelemetryPanel` component only. Static controls repaint only when a parameter value changes.
 
 ### Proposed source tree (`plugin/src/`)
 
@@ -238,9 +238,12 @@ The editor runs a `juce::Timer` at `60 Hz` (`startTimerHz(60)`). Each tick reads
 |---|---|
 | `plugin/src/PluginEditor.h` / `.cpp` | Root `AudioProcessorEditor`, scaling/constrainer, top bar, 60 Hz timer, Control Gang routing, safe teardown |
 | `plugin/src/ui/MeshPalette.h` | All ARGB color tokens and layout constants |
+| `plugin/src/ui/MeshValueFormat.h` | Value formatting, VAR ballistics bridge (`mesh_dsp::ballisticsFor`), and numeric-entry parser |
 | `plugin/src/ui/MeshLookAndFeel.h` / `.cpp` | Vector rotary knob renderer, segmented switches, flat studio sliders, combo box, inline numeric editor styling |
 | `plugin/src/ui/RotaryKnob.h` / `.cpp` | Composite knob + label + double-click numeric entry readout + detent/Shift/Alt-reset handling |
-| `plugin/src/ui/TelemetryHeader.h` / `.cpp` | Output VU / GR bars, 60 Hz rolling GR history canvas, live 6386 transfer curve plot |
+| `plugin/src/ui/SegmentedControl.h` / `.cpp` | Multi-option studio segmented switch bound via `ParameterAttachment` |
+| `plugin/src/ui/TogglePill.h` / `.cpp` | Boolean pill toggle (`Gang`, `Delta`, `Bypass`, `Listen`, `Auto Gain`, `Lock`) |
+| `plugin/src/ui/TelemetryPanel.h` / `.cpp` | Output VU / GR bars (`L/R`, `M/S`, `MONO`), 60 Hz rolling GR history canvas, live 6386 transfer curve plot |
 | `plugin/src/ui/SidechainPlot.h` / `.cpp` | Live 12 dB/oct SVF HPF + 6 dB/oct 1 kHz tilt log-frequency plot |
 | `plugin/src/ui/SetupDrawer.h` / `.cpp` | Collapsible Drawer housing Calibration + Lock, Balance, Unit Seed + Lock, Oversampling, Phase Mode, latency readout |
 | `plugin/src/FactoryPresets.h` / `.cpp` | Curated factory preset definitions serialized as `juce::ValueTree` and loaded via `loadPresetState()` |

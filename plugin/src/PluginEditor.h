@@ -95,6 +95,17 @@ private:
     bool wasMeasuring_ = false;
     int levelMatchApplyCountBefore_ = 0;
     bool lastBypass_ = false;
+    int lastSidechainStatusMode_ = -1;
+    int lastLatencyLiveOs_ = -1;
+    int lastLatencyRenderOs_ = -1;
+    int lastLatencyPhase_ = -1;
+    int lastLatencyReported_ = -1;
+    bool lastLatencyNonRealtime_ = false;
+    double lastLatencySampleRate_ = -1.0;
+    bool lastSlotBValid_ = false;
+    bool lastSlotB_ = false;
+    bool lastCanUndo_ = false;
+    bool lastCanRedo_ = false;
     juce::int64 levelMatchStartedMs_ = 0;
     juce::String flashText_;
     juce::int64 flashUntilMs_ = 0;

@@ -236,11 +236,11 @@ TEST_CASE("readWav rejects malformed and unsupported files with a clear error") 
         INFO(message);
     }
 
-    // Zero sample rate.
-    {
+    // Out-of-range sample rates (0, below 8 kHz, above 384 kHz, high-bit uint32).
+    for (const std::uint32_t badRate : {0u, 4000u, 768000u, 0x80000000u}) {
         WavSpec spec;
-        spec.rate = 0;
-        REQUIRE(readFails(buildWav(spec, payload), "zero sample rate", message));
+        spec.rate = badRate;
+        REQUIRE(readFails(buildWav(spec, payload), "outside [8000, 384000]", message));
         INFO(message);
     }
 
@@ -296,4 +296,13 @@ TEST_CASE("writeWav rejects invalid buffers") {
     audio.interleaved.clear();
     REQUIRE_FALSE(mesh_render::writeWav("unused.wav", audio, error));
     REQUIRE(error.find("no audio frames") != std::string::npos);
+
+    audio.interleaved.assign(4, 0.0f);
+    audio.sampleRate = 4000;
+    REQUIRE_FALSE(mesh_render::writeWav("unused.wav", audio, error));
+    REQUIRE(error.find("[8000, 384000]") != std::string::npos);
+
+    audio.sampleRate = 768000;
+    REQUIRE_FALSE(mesh_render::writeWav("unused.wav", audio, error));
+    REQUIRE(error.find("[8000, 384000]") != std::string::npos);
 }

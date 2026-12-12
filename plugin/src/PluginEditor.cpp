@@ -37,6 +37,11 @@ class MeshAudioProcessorEditor::Content final : public juce::Component {
 public:
     std::function<void()> onResized;
     std::function<void()> onTopBarContextMenu;
+    void paint(juce::Graphics& g) override {
+        // 1 px vertical top-bar divider between MESH wordmark and VAR-MU LEVELER submark.
+        g.setColour(colour(borderControl));
+        g.fillRect(101.0f, 14.0f, 1.0f, 18.0f);
+    }
     void resized() override {
         if (onResized) {
             onResized();
@@ -330,19 +335,25 @@ private:
 
     void refreshLabels() {
         const int timeIndex = clampTimeMode(rawValue(mesh_ids::chTime[channel_]));
+        const float attackVal = static_cast<float>(attack_.getValue());
+        const float releaseVal = static_cast<float>(release_.getValue());
+        if ((timeIndex == lastLabelTimeIndex_) && (attackVal == lastLabelAttack_) &&
+            (releaseVal == lastLabelRelease_)) {
+            return;
+        }
+        lastLabelTimeIndex_ = timeIndex;
+        lastLabelAttack_ = attackVal;
+        lastLabelRelease_ = releaseVal;
         if (kTimeModes[timeIndex].variable) {
             attackName_.setText(juce::String("ATTACK (") + kTimeModes[timeIndex].id + ")",
                                 juce::dontSendNotification);
             releaseName_.setText(juce::String("RELEASE (") + kTimeModes[timeIndex].id + ")",
                                  juce::dontSendNotification);
-            attackValue_.setText(formatAttackMs(timeIndex, static_cast<float>(attack_.getValue())),
-                                 juce::dontSendNotification);
-            releaseValue_.setText(
-                formatReleaseMs(timeIndex, static_cast<float>(release_.getValue())),
-                juce::dontSendNotification);
+            attackValue_.setText(formatAttackMs(timeIndex, attackVal), juce::dontSendNotification);
+            releaseValue_.setText(formatReleaseMs(timeIndex, releaseVal),
+                                  juce::dontSendNotification);
         }
-        timeTag_.setText(formatTimeSummary(timeIndex, static_cast<float>(attack_.getValue()),
-                                           static_cast<float>(release_.getValue())),
+        timeTag_.setText(formatTimeSummary(timeIndex, attackVal, releaseVal),
                          juce::dontSendNotification);
     }
 
@@ -368,6 +379,9 @@ private:
     juce::Label summary_;
     int lastTimeIndex_ = -1;
     int lastTopology_ = -1;
+    int lastLabelTimeIndex_ = -1;
+    float lastLabelAttack_ = -1.0f;
+    float lastLabelRelease_ = -1.0f;
     bool lastGang_ = false;
     bool lastMono_ = false;
     bool lastTopoMono_ = false;
@@ -499,6 +513,7 @@ MeshAudioProcessorEditor::MeshAudioProcessorEditor(MeshAudioProcessor& processor
 
     monoLayout_ = (processor_.getBus(false, 0) != nullptr) &&
                   (processor_.getBus(false, 0)->getNumberOfChannels() == 1);
+    telemetry_.setRouting(static_cast<int>(std::lround(rawValue(mesh_ids::topology))), monoLayout_);
     ch1Bank_->setMono(monoLayout_);
     ch2Bank_->setSecondaryMono(monoLayout_);
     if (monoLayout_) {
@@ -614,8 +629,8 @@ void MeshAudioProcessorEditor::layoutContent() {
     }
     const int width = closedWidth();
     logo_->setBounds(16, 12, 22, 22);
-    wordmark_.setBounds(46, 10, 52, 26);
-    submark_.setBounds(104, 12, 120, 22);
+    wordmark_.setBounds(46, 10, 50, 26);
+    submark_.setBounds(108, 12, 120, 22);
 
     presetPrev_.setBounds(width / 2 - 122, 10, 24, 26);
     presetBox_.setBounds(width / 2 - 96, 10, 176, 26);
@@ -794,12 +809,23 @@ void MeshAudioProcessorEditor::selectPreset(int index) {
 }
 
 void MeshAudioProcessorEditor::refreshTransportButtons() {
-    abA_.setToggleState(!processor_.isSlotBActive(), juce::dontSendNotification);
-    abB_.setToggleState(processor_.isSlotBActive(), juce::dontSendNotification);
-    undo_.setEnabled(processor_.undoManager().canUndo());
-    redo_.setEnabled(processor_.undoManager().canRedo());
-    abA_.setAlpha(processor_.isSlotBActive() ? 0.55f : 1.0f);
-    abB_.setAlpha(processor_.isSlotBActive() ? 1.0f : 0.55f);
+    const bool slotB = processor_.isSlotBActive();
+    const bool canUndo = processor_.undoManager().canUndo();
+    const bool canRedo = processor_.undoManager().canRedo();
+    if (lastSlotBValid_ && (slotB == lastSlotB_) && (canUndo == lastCanUndo_) &&
+        (canRedo == lastCanRedo_)) {
+        return;
+    }
+    lastSlotBValid_ = true;
+    lastSlotB_ = slotB;
+    lastCanUndo_ = canUndo;
+    lastCanRedo_ = canRedo;
+    abA_.setToggleState(!slotB, juce::dontSendNotification);
+    abB_.setToggleState(slotB, juce::dontSendNotification);
+    undo_.setEnabled(canUndo);
+    redo_.setEnabled(canRedo);
+    abA_.setAlpha(slotB ? 0.55f : 1.0f);
+    abB_.setAlpha(slotB ? 1.0f : 0.55f);
 }
 
 void MeshAudioProcessorEditor::timerCallback() {
@@ -814,18 +840,38 @@ void MeshAudioProcessorEditor::timerCallback() {
                         static_cast<int>(std::lround(rawValue(mesh_ids::tap))),
                         rawValue(mesh_ids::controlGang) >= 0.5f, rawValue(mesh_ids::detectorLink),
                         rawValue(mesh_ids::chInput[0]));
+    telemetry_.setRouting(static_cast<int>(std::lround(rawValue(mesh_ids::topology))), monoLayout_);
     telemetry_.tick();
 
-    sidechainPlot_.setModel(rawValue(mesh_ids::sidechainHpf), rawValue(mesh_ids::sidechainTilt),
-                            rawValue(mesh_ids::listen) >= 0.5f);
     const bool listen = rawValue(mesh_ids::listen) >= 0.5f;
     const bool external = rawValue(mesh_ids::source) >= 0.5f;
-    sidechainStatus_.setText(listen ? "MONITORING KEY" : (external ? "EXTERNAL" : "INTERNAL"),
-                             juce::dontSendNotification);
+    sidechainPlot_.setModel(rawValue(mesh_ids::sidechainHpf), rawValue(mesh_ids::sidechainTilt),
+                            listen);
+    const int sidechainStatusMode = listen ? 2 : (external ? 1 : 0);
+    if (sidechainStatusMode != lastSidechainStatusMode_) {
+        lastSidechainStatusMode_ = sidechainStatusMode;
+        sidechainStatus_.setText(listen ? "MONITORING KEY" : (external ? "EXTERNAL" : "INTERNAL"),
+                                 juce::dontSendNotification);
+    }
 
-    const double sampleRate =
-        processor_.getSampleRate() > 0.0 ? processor_.getSampleRate() : 48000.0;
-    drawer_.setLatencyText(formatLatency(processor_.expectedLatencySamples(), sampleRate));
+    const int liveOs = static_cast<int>(std::lround(rawValue(mesh_ids::liveOversampling)));
+    const int renderOs = static_cast<int>(std::lround(rawValue(mesh_ids::renderOversampling)));
+    const int phase = static_cast<int>(std::lround(rawValue(mesh_ids::phaseMode)));
+    const int reportedLatency = processor_.getLatencySamples();
+    const bool nonRealtime = processor_.isNonRealtime();
+    const double rawSampleRate = processor_.getSampleRate();
+    if ((liveOs != lastLatencyLiveOs_) || (renderOs != lastLatencyRenderOs_) ||
+        (phase != lastLatencyPhase_) || (reportedLatency != lastLatencyReported_) ||
+        (nonRealtime != lastLatencyNonRealtime_) || (rawSampleRate != lastLatencySampleRate_)) {
+        lastLatencyLiveOs_ = liveOs;
+        lastLatencyRenderOs_ = renderOs;
+        lastLatencyPhase_ = phase;
+        lastLatencyReported_ = reportedLatency;
+        lastLatencyNonRealtime_ = nonRealtime;
+        lastLatencySampleRate_ = rawSampleRate;
+        const double displayRate = (rawSampleRate > 0.0) ? rawSampleRate : 48000.0;
+        drawer_.setLatencyText(formatLatency(processor_.expectedLatencySamples(), displayRate));
+    }
 
     ch1Bank_->refresh();
     ch2Bank_->refresh();

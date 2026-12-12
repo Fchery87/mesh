@@ -17,6 +17,7 @@ public:
     void setLevels(float inRms0, float inRms1, float outRms0, float outRms1, float gr0, float gr1);
     void setModel(float threshold, float bias, float calibration, int tapIndex, bool gangOn,
                   float detectorLink, float inputTrimDb);
+    void setRouting(int topologyIndex, bool mono);
     void tick();
     void resetPeak();
 
@@ -45,7 +46,9 @@ private:
     float detectorLink_ = 100.0f;
     float inputTrimDb_ = 0.0f;
     int tapIndex_ = 0;
+    int topologyIndex_ = 0;
     bool gangOn_ = true;
+    bool mono_ = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TelemetryPanel)
 };

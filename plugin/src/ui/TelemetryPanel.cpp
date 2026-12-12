@@ -56,6 +56,11 @@ void TelemetryPanel::setModel(float threshold, float bias, float calibration, in
     inputTrimDb_ = inputTrimDb;
 }
 
+void TelemetryPanel::setRouting(int topologyIndex, bool mono) {
+    topologyIndex_ = topologyIndex;
+    mono_ = mono;
+}
+
 void TelemetryPanel::tick() {
     for (int channel = 0; channel < 2; ++channel) {
         smoothedVu_[static_cast<std::size_t>(channel)] +=
@@ -98,20 +103,31 @@ void TelemetryPanel::paintVU(juce::Graphics& g, juce::Rectangle<float> area) {
     inner.removeFromTop(4.0f);
 
     const auto drawRow = [&](int channel, juce::Rectangle<float> row) {
+        const bool inactiveMonoChannel = mono_ && (channel == 1);
+        const float rowAlpha = inactiveMonoChannel ? 0.38f : 1.0f;
+        const char* rowLabel = nullptr;
+        if (channel == 0) {
+            rowLabel = mono_ ? "MONO OUT" : (topologyIndex_ == 1 ? "M OUT" : "L OUT");
+        } else {
+            rowLabel = (!mono_ && (topologyIndex_ == 1)) ? "S OUT" : "R OUT";
+        }
+        const float rowGr =
+            inactiveMonoChannel ? 0.0f : gainReduction_[static_cast<std::size_t>(channel)];
+        const float rowVu =
+            inactiveMonoChannel ? -42.0f : smoothedVu_[static_cast<std::size_t>(channel)];
+
         auto meta = row.removeFromTop(13.0f);
         g.setFont(monoFont(10.0f));
-        g.setColour(colour(inkSecondary));
-        g.drawText(channel == 0 ? "L OUT" : "R OUT", meta, juce::Justification::centredLeft, false);
+        g.setColour(colour(inkSecondary).withMultipliedAlpha(rowAlpha));
+        g.drawText(rowLabel, meta, juce::Justification::centredLeft, false);
         g.setFont(monoFont(10.0f, true));
-        g.setColour(colour(accentOxideText));
-        g.drawText(grLabel(gainReduction_[static_cast<std::size_t>(channel)]), meta,
-                   juce::Justification::centredRight, false);
+        g.setColour(colour(accentOxideText).withMultipliedAlpha(rowAlpha));
+        g.drawText(grLabel(rowGr), meta, juce::Justification::centredRight, false);
 
         const auto vuTrack = row.removeFromTop(7.0f);
-        g.setColour(colour(gridLine));
+        g.setColour(colour(gridLine).withMultipliedAlpha(rowAlpha));
         g.fillRoundedRectangle(vuTrack, 2.0f);
-        const float vuPercent =
-            clamp01((smoothedVu_[static_cast<std::size_t>(channel)] + 42.0f) / 42.0f);
+        const float vuPercent = clamp01((rowVu + 42.0f) / 42.0f);
         if (vuPercent > 0.001f) {
             juce::ColourGradient gradient(colour(meterVuLow), vuTrack.getX(), vuTrack.getY(),
                                           colour(meterVuHot), vuTrack.getRight(), vuTrack.getY(),
@@ -123,9 +139,9 @@ void TelemetryPanel::paintVU(juce::Graphics& g, juce::Rectangle<float> area) {
 
         row.removeFromTop(3.0f);
         const auto grTrack = row.removeFromTop(7.0f);
-        g.setColour(colour(gridLine));
+        g.setColour(colour(gridLine).withMultipliedAlpha(rowAlpha));
         g.fillRoundedRectangle(grTrack, 2.0f);
-        const float grPercent = clamp01(gainReduction_[static_cast<std::size_t>(channel)] / 20.0f);
+        const float grPercent = clamp01(rowGr / 20.0f);
         if (grPercent > 0.001f) {
             const float width = grTrack.getWidth() * grPercent;
             g.setColour(colour(accentOxide));
@@ -213,7 +229,7 @@ void TelemetryPanel::paintHistory(juce::Graphics& g, juce::Rectangle<float> area
     g.strokePath(ch1, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved,
                                            juce::PathStrokeType::rounded));
 
-    if (!gangOn_ || (detectorLink_ < 95.0f)) {
+    if (!mono_ && (!gangOn_ || (detectorLink_ < 95.0f))) {
         juce::Path dashed;
         const float dashes[] = {3.0f, 2.0f};
         juce::PathStrokeType(1.25f).createDashedStroke(dashed, makePath(1), dashes, 2);

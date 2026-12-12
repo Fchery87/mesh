@@ -662,7 +662,12 @@ void MeshAudioProcessor::initialiseSlots() {
 }
 
 void MeshAudioProcessor::copyAtoB() {
-    slotB_ = cleanParameterState(apvts_.copyState());
+    auto current = cleanParameterState(apvts_.copyState());
+    if (!activeSlotB_) {
+        slotB_ = current;
+    } else {
+        slotA_ = current;
+    }
 }
 
 void MeshAudioProcessor::toggleAB() {
@@ -684,22 +689,47 @@ bool MeshAudioProcessor::loadPresetState(const juce::ValueTree& preset) {
     if (!preset.isValid() || !preset.hasType(apvts_.state.getType())) {
         return false;
     }
-    const float calibration = rawValue(mesh_ids::calibration);
-    const float seed = rawValue(mesh_ids::unitSeed);
     const bool calibrationLocked = rawBool(mesh_ids::calibrationLock);
     const bool seedLocked = rawBool(mesh_ids::seedLock);
 
+    // Flush any pending parameter changes into apvts_.state before opening a new
+    // transaction so prior values are captured cleanly in the undo stack.
+    (void)apvts_.copyState();
+    undoManager_.beginNewTransaction("Load Preset");
+
     auto cleanPreset = cleanParameterState(preset);
     sanitizeStateTree(cleanPreset);
-    apvts_.replaceState(cleanPreset);
-    setParameterValue(mesh_ids::calibrationLock, calibrationLocked ? 1.0f : 0.0f);
-    setParameterValue(mesh_ids::seedLock, seedLocked ? 1.0f : 0.0f);
-    if (calibrationLocked) {
-        setParameterValue(mesh_ids::calibration, calibration);
+
+    // Preserve session-level quality, monitoring, and lock-protected settings
+    // across tone preset loads without touching their host values.
+    const auto isPreserved = [&](const juce::String& id) {
+        return (id == mesh_ids::calibrationLock) || (id == mesh_ids::seedLock) ||
+               (id == mesh_ids::liveOversampling) || (id == mesh_ids::renderOversampling) ||
+               (id == mesh_ids::phaseMode) || (id == mesh_ids::bypass) || (id == mesh_ids::delta) ||
+               (calibrationLocked && (id == mesh_ids::calibration)) ||
+               (seedLocked && (id == mesh_ids::unitSeed));
+    };
+
+    for (auto* baseParam : getParameters()) {
+        auto* param = dynamic_cast<juce::RangedAudioParameter*>(baseParam);
+        if ((param == nullptr) || isPreserved(param->paramID)) {
+            continue;
+        }
+        float target = param->convertFrom0to1(param->getDefaultValue());
+        const auto child = cleanPreset.getChildWithProperty("id", param->paramID);
+        if (child.isValid() && child.hasProperty("value")) {
+            target = static_cast<float>(child.getProperty("value"));
+        }
+        const float normTarget = param->convertTo0to1(target);
+        if (std::abs(param->getValue() - normTarget) <= 1.0e-6f) {
+            continue;
+        }
+        param->beginChangeGesture();
+        param->setValueNotifyingHost(normTarget);
+        param->endChangeGesture();
     }
-    if (seedLocked) {
-        setParameterValue(mesh_ids::unitSeed, seed);
-    }
+    // Commit all updated parameter values into the ValueTree inside this transaction.
+    (void)apvts_.copyState();
     paramsDirty_.store(true);
     latencyUpdateNeeded_.store(true);
     return true;

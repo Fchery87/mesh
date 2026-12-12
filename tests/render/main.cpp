@@ -38,8 +38,6 @@ struct Options {
     bool controlSpecified = false;
     bool signalSpecified = false;
     bool signalShapeSpecified = false;
-    bool engineParametersSpecified = false;
-    bool unappliedParametersSpecified = false;
     bool inputFlagsIgnored = false;
     bool help = false;
 };
@@ -369,39 +367,31 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
                 return false;
             }
             options.engineParams.channel[1].inputDb = options.engineParams.channel[0].inputDb;
-            options.engineParametersSpecified = true;
-            options.unappliedParametersSpecified = true;
         } else if (arg == "--threshold") {
             if (!takeFloat("--threshold", options.engineParams.channel[0].threshold)) {
                 return false;
             }
             options.engineParams.channel[1].threshold = options.engineParams.channel[0].threshold;
-            options.engineParametersSpecified = true;
         } else if (arg == "--bias") {
             if (!takeFloat("--bias", options.engineParams.channel[0].bias)) {
                 return false;
             }
             options.engineParams.channel[1].bias = options.engineParams.channel[0].bias;
-            options.engineParametersSpecified = true;
         } else if (arg == "--output-db") {
             if (!takeFloat("--output-db", options.engineParams.channel[0].outputDb)) {
                 return false;
             }
             options.engineParams.channel[1].outputDb = options.engineParams.channel[0].outputDb;
-            options.engineParametersSpecified = true;
-            options.unappliedParametersSpecified = true;
         } else if (arg == "--attack") {
             if (!takeFloat("--attack", options.engineParams.channel[0].attack)) {
                 return false;
             }
             options.engineParams.channel[1].attack = options.engineParams.channel[0].attack;
-            options.engineParametersSpecified = true;
         } else if (arg == "--release") {
             if (!takeFloat("--release", options.engineParams.channel[0].release)) {
                 return false;
             }
             options.engineParams.channel[1].release = options.engineParams.channel[0].release;
-            options.engineParametersSpecified = true;
         } else if (arg == "--time") {
             std::string text;
             if (!takeValue("--time", text)) {
@@ -413,32 +403,26 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
             }
             options.engineParams.channel[1].timeConstant =
                 options.engineParams.channel[0].timeConstant;
-            options.engineParametersSpecified = true;
         } else if (arg == "--mix") {
             if (!takeFloat("--mix", options.engineParams.global.mix)) {
                 return false;
             }
-            options.engineParametersSpecified = true;
         } else if (arg == "--balance") {
             if (!takeFloat("--balance", options.engineParams.global.balance)) {
                 return false;
             }
-            options.engineParametersSpecified = true;
         } else if (arg == "--thd") {
             if (!takeFloat("--thd", options.engineParams.global.thdColor)) {
                 return false;
             }
-            options.engineParametersSpecified = true;
         } else if (arg == "--link") {
             if (!takeFloat("--link", options.engineParams.global.detectorLink)) {
                 return false;
             }
-            options.engineParametersSpecified = true;
         } else if (arg == "--calibration") {
             if (!takeFloat("--calibration", options.engineParams.global.calibrationDbfs)) {
                 return false;
             }
-            options.engineParametersSpecified = true;
         } else if (arg == "--topology") {
             std::string text;
             if (!takeValue("--topology", text)) {
@@ -448,8 +432,6 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
                 error = "--topology must be lr or ms";
                 return false;
             }
-            options.engineParametersSpecified = true;
-            options.unappliedParametersSpecified = true;
         } else if (arg == "--oversampling") {
             std::string text;
             if (!takeValue("--oversampling", text)) {
@@ -459,7 +441,6 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
                 error = "--oversampling must be 1, 2, 4, or 8";
                 return false;
             }
-            options.engineParametersSpecified = true;
         } else if (arg == "--phase") {
             std::string text;
             if (!takeValue("--phase", text)) {
@@ -469,7 +450,6 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
                 error = "--phase must be min or linear";
                 return false;
             }
-            options.engineParametersSpecified = true;
         } else if (arg == "--source") {
             std::string text;
             if (!takeValue("--source", text)) {
@@ -479,18 +459,14 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
                 error = "--source must be internal or external";
                 return false;
             }
-            options.engineParametersSpecified = true;
-            options.unappliedParametersSpecified = true;
         } else if (arg == "--hpf") {
             if (!takeFloat("--hpf", options.engineParams.global.sidechainHpfHz)) {
                 return false;
             }
-            options.engineParametersSpecified = true;
         } else if (arg == "--tilt") {
             if (!takeFloat("--tilt", options.engineParams.global.sidechainTiltDb)) {
                 return false;
             }
-            options.engineParametersSpecified = true;
         } else if (arg == "--tap") {
             std::string text;
             if (!takeValue("--tap", text)) {
@@ -500,15 +476,10 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
                 error = "--tap must be feedback or feedforward";
                 return false;
             }
-            options.engineParametersSpecified = true;
         } else if (arg == "--listen") {
             options.engineParams.global.sidechainListen = true;
-            options.engineParametersSpecified = true;
-            options.unappliedParametersSpecified = true;
         } else if (arg == "--auto-gain") {
             options.engineParams.global.autoGain = true;
-            options.engineParametersSpecified = true;
-            options.unappliedParametersSpecified = true;
         } else if (arg == "--unit-seed") {
             std::string text;
             if (!takeValue("--unit-seed", text)) {
@@ -520,19 +491,14 @@ bool parseArgs(int argc, char** argv, Options& options, std::string& error) {
                 return false;
             }
             options.engineParams.config.unitSeed = value;
-            options.engineParametersSpecified = true;
         } else if (arg == "--delta") {
             options.engineParams.global.delta = true;
-            options.engineParametersSpecified = true;
         } else if (arg == "--bypass") {
             options.engineParams.global.trueBypass = true;
-            options.engineParametersSpecified = true;
         } else if (arg == "--no-tone-chain") {
             options.engineParams.global.toneChain = false;
-            options.engineParametersSpecified = true;
         } else if (arg == "--adaa") {
             options.engineParams.config.outputAdaa = true;
-            options.engineParametersSpecified = true;
         } else {
             error = "unknown argument '" + arg + "'";
             return false;
