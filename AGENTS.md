@@ -31,6 +31,7 @@ The scaffold landed in Ticket 01 and the JUCE shell in Ticket 07: `dsp/`, `plugi
 
 ## Architecture and data
 
+- **UI design** — Follow Precision Slate in `docs/DESIGN.md` for Ticket 09 and its approved variant A in `plugin/prototype/ui-prototypes.html`. Keep additions to this design in the same document.
 - **Layers** — The JUCE processor reads host parameters and drives the standalone engine. Audio processing stays in the DSP library.
 - **UI** — `plugin/src/PluginEditor.cpp` lays out the Precision Slate panel; `plugin/src/ui/` holds the vector controls, the 60 Hz telemetry and the setup Drawer. The editor only reads atomics written by `processBlock`; never paint or allocate from the audio thread.
 - **Data shapes** — `dsp/include/mesh_dsp/params.h` defines ChannelParams, GlobalParams, EngineConfig and EngineParams. Host controls live in `plugin/src/ParameterLayout.cpp`.
@@ -113,6 +114,8 @@ Use Shipwright for this project. For work involving data or several tickets, run
 - Autopilot: on
 - Autopilot cap: off
 - Parallel lanes: up to 3
+
+For new or reshaped screens outside the approved design, run `prototype-ui` after `write-spec` and before technical design or ticketing. Show two or three distinct clickable prototypes and pause for the user to choose, even during autopilot. Only then document the choice, link it from the spec and UI tickets, and implement it. For changes already covered, follow the approved design directly. Use `ui-check` to verify changed screens and accessibility before review.
 
 ## Autopilot
 
